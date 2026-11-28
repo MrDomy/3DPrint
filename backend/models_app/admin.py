@@ -1,12 +1,12 @@
 from django.contrib import admin
 
-from common.admin import AdminRoleMixin, ReadOnlyAdminMixin
+from common.admin import ReadOnlyAdminMixin
 
 from .models import ModelVersion, PrintModel, ValidationResultRecord
 
 
 @admin.register(PrintModel)
-class PrintModelAdmin(AdminRoleMixin, admin.ModelAdmin):
+class PrintModelAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
     list_display = ("original_name", "owner", "format", "size", "status", "volume_cm3", "created_at")
     list_filter = ("format", "status")
     search_fields = ("original_name", "owner__email")
@@ -14,7 +14,7 @@ class PrintModelAdmin(AdminRoleMixin, admin.ModelAdmin):
 
 
 @admin.register(ModelVersion)
-class ModelVersionAdmin(AdminRoleMixin, admin.ModelAdmin):
+class ModelVersionAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
     list_display = (
         "print_model",
         "order",

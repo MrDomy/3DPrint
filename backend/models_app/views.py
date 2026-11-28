@@ -2,6 +2,7 @@ from django.http import FileResponse
 from drf_spectacular.utils import extend_schema
 from rest_framework import generics, permissions, status
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import APIException
 from rest_framework.response import Response
 
 from .models import ModelVersion, PrintModel
@@ -28,12 +29,23 @@ class PrintModelListCreateView(generics.ListCreateAPIView):
         return PrintModel.objects.filter(owner=self.request.user)
 
 
+class ModelInActiveOrderError(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "Нельзя удалить 3D-модель, привязанную к оформленному заказу."
+    default_code = "model_in_active_order"
+
+
 class PrintModelDetailView(generics.RetrieveDestroyAPIView):
     serializer_class = PrintModelSerializer
     permission_classes = (permissions.IsAuthenticated,)
 
     def get_queryset(self):
         return PrintModel.objects.filter(owner=self.request.user)
+
+    def perform_destroy(self, instance):
+        if instance.versions.filter(order__isnull=False).exclude(order__status="DRAFT").exists():
+            raise ModelInActiveOrderError()
+        super().perform_destroy(instance)
 
 
 class PrintModelVersionListCreateView(generics.ListCreateAPIView):
@@ -78,8 +90,11 @@ def download_model(request, pk):
     model = qs.first()
     if model is None:
         return Response({"detail": "Модель не найдена."}, status=404)
-    model.file.open("rb")
-    response = FileResponse(model.file, as_attachment=True, filename=model.original_name)
+    try:
+        model_file = model.file.open("rb")
+    except OSError:
+        return Response({"detail": "Файл модели не найден в хранилище."}, status=404)
+    response = FileResponse(model_file, as_attachment=True, filename=model.original_name)
     response["Content-Length"] = model.size
     response["X-Content-Type-Options"] = "nosniff"
     response["Cache-Control"] = "private, no-store"
@@ -99,9 +114,12 @@ def download_model_version(request, pk, version: int):
     version_obj = model.versions.filter(version=version).first()
     if version_obj is None:
         return Response({"detail": "Версия модели не найдена."}, status=404)
-    version_obj.file.open("rb")
+    try:
+        version_file = version_obj.file.open("rb")
+    except OSError:
+        return Response({"detail": "Файл версии модели не найден в хранилище."}, status=404)
     response = FileResponse(
-        version_obj.file,
+        version_file,
         as_attachment=True,
         filename=version_obj.file_name,
     )

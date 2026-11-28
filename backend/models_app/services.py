@@ -3,8 +3,9 @@ from pathlib import Path
 from uuid import UUID
 
 from botocore.exceptions import BotoCoreError, ClientError
+from django.conf import settings
 from django.core.files.base import ContentFile
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.db.models import Max
 
 from validation.api import ValidationContext, ValidationFinding, validate_file
@@ -317,9 +318,12 @@ def add_version(order, file_name: str, data: bytes) -> ModelVersion:
     }
     vr_meta["version_metrics"] = ver_map
     pm.validation_result = vr_meta
-    pm.save()
-
-    mv.save()
+    try:
+        pm.save()
+        mv.save()
+    except DatabaseError:
+        mv.file.delete(save=False)
+        raise
     mv.body_count = metrics["body_count"]
     mv.analysis = metrics["analysis"]
     return mv
@@ -360,12 +364,18 @@ def clone_current(src_order, dst_order) -> ModelVersion | None:
 
 
 def file_info(mv: ModelVersion) -> dict:
+    presigned_url = None
+    if getattr(settings, "USE_S3_STORAGE", False) and getattr(mv, "file", None):
+        try:
+            presigned_url = mv.file.url
+        except Exception:
+            presigned_url = None
     return {
-        "url": None,
+        "url": presigned_url,
         "download_url": (
             f"/api/orders/{mv.order_id}/model/{mv.version}/download"
             if mv.order_id
-            else f"/api/models/{mv.print_model_id}/versions/{mv.version}/download/"
+            else f"/api/models/{mv.print_model_id}/versions/{mv.version}/file/"
         ),
         "file_name": mv.file_name,
         "format": (mv.format or "").upper(),

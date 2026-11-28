@@ -81,10 +81,12 @@ class IntegrationOrderModelDownloadView(BaseIntegrationView):
         try:
             model_file = model_version.file.open("rb")
         except OSError:
+            msg = "Файл модели временно недоступен в хранилище."
             return Response(
                 {
                     "code": "MODEL_FILE_UNAVAILABLE",
-                    "message": "Файл модели временно недоступен в хранилище.",
+                    "detail": msg,
+                    "message": msg,
                 },
                 status=status.HTTP_404_NOT_FOUND,
             )
@@ -159,10 +161,12 @@ class BaseExportView(BaseIntegrationView):
     def _parse_query(self, request) -> tuple[ExportQuery | None, Response | None]:
         serializer = ExportFilterSerializer(data=request.query_params)
         if not serializer.is_valid():
+            msg = "Некорректные параметры фильтрации выгрузки."
             return None, Response(
                 {
                     "code": "VALIDATION_ERROR",
-                    "message": "Некорректные параметры фильтрации выгрузки.",
+                    "detail": msg,
+                    "message": msg,
                     "errors": serializer.errors,
                 },
                 status=status.HTTP_400_BAD_REQUEST,

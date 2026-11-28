@@ -254,7 +254,8 @@ def test_validation_e04_e05_e06_via_catalog(env_data):
     os_.confirm(o, env_data['client'])
     o.refresh_from_db()
     assert o.status == Status.MANUAL_REVIEW
-    codes = {i['code'] for i in o.model_meta['validation']['issues']}
+    vr = adapters.latest_validation(o, adapters.current_model_version(o))
+    codes = {i['code'] for i in vr.issues}
     assert 'E-05' in codes
 
     # E-06 без E-04 при списании единственного DMLS принтера (P-05)
@@ -267,7 +268,8 @@ def test_validation_e04_e05_e06_via_catalog(env_data):
     os_.confirm(o2, env_data['client'])
     o2.refresh_from_db()
     assert o2.status == Status.MANUAL_REVIEW
-    codes2 = {i['code'] for i in o2.model_meta['validation']['issues']}
+    vr2 = adapters.latest_validation(o2, adapters.current_model_version(o2))
+    codes2 = {i['code'] for i in vr2.issues}
     assert 'E-06' in codes2
     assert 'E-04' not in codes2
 
@@ -478,7 +480,8 @@ def test_e06_when_no_printers_and_repeat_skips_inactive(env_data):
     os_.confirm(o, env_data['client'])
     o.refresh_from_db()
     assert o.status == Status.MANUAL_REVIEW
-    assert any(i['code'] == 'E-06' for i in o.model_meta['validation']['issues'])
+    vr = adapters.latest_validation(o, adapters.current_model_version(o))
+    assert any(i['code'] == 'E-06' for i in vr.issues)
 
     Material.objects.filter(pk=o.material_id).update(is_active=False)
     cloned = os_.repeat(o, env_data['client'])

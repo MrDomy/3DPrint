@@ -10,10 +10,11 @@ from django.db.models import Prefetch, QuerySet
 from django.utils import timezone
 
 from catalog import services as catalog_services
+from models_app.models import ModelVersion
 from orders import services as order_services
 from orders.models import Order, OrderEvent, Status
 from pricing.models import Quote
-from scheduling import services as scheduling_services
+from scheduling import engine as scheduling_engine
 from scheduling.models import Assignment
 
 from .contracts import (
@@ -92,14 +93,28 @@ def _serialize_facts(facts: IntegrationOrderFacts | None) -> dict[str, Any]:
 
 
 def _current_model_version(order: Order):
+    cached = getattr(order, "_current_model_versions", None)
+    if cached is not None:
+        return cached[0] if cached else None
     if hasattr(order, "model_versions"):
         return order.model_versions.filter(is_current=True).first()
+    return None
+
+
+def _current_assignment(order: Order):
+    cached = getattr(order, "_current_assignments", None)
+    if cached is not None:
+        return cached[0] if cached else None
+    if hasattr(order, "assignments"):
+        return order.assignments.select_related("printer__workshop").filter(is_current=True).first()
     return None
 
 
 def _serialize_engineering_order(order: Order) -> dict[str, Any]:
     facts = getattr(order, "integration_facts", None)
     model_version = _current_model_version(order)
+    assignment = _current_assignment(order)
+    post_processings = list(order.post_processings.all())
     model_payload = None
     if model_version is not None:
         model_payload = {
@@ -123,6 +138,19 @@ def _serialize_engineering_order(order: Order) -> dict[str, Any]:
     elif order.model_meta:
         model_payload = dict(order.model_meta)
 
+    assignment_payload = (
+        {
+            "printer_id": str(assignment.printer_id),
+            "printer_name": assignment.printer.name,
+            "workshop_id": str(assignment.printer.workshop_id),
+            "workshop_name": assignment.printer.workshop.name,
+            "planned_start": assignment.planned_start.isoformat(),
+            "planned_end": assignment.planned_end.isoformat(),
+        }
+        if assignment is not None
+        else None
+    )
+
     return {
         "id": str(order.pk),
         "number": order.number,
@@ -133,8 +161,9 @@ def _serialize_engineering_order(order: Order) -> dict[str, Any]:
         "material": order.material.name if order.material else None,
         "quality_profile": order.quality_profile.name if order.quality_profile else None,
         "color": order.color.name if order.color else None,
-        "post_processing": list(order.post_processings.values_list("name", flat=True)),
-        "has_post_processing": _has_post_processing(order),
+        "post_processing": [pp.name for pp in post_processings],
+        "has_post_processing": bool(post_processings),
+        "assignment": assignment_payload,
         "model": model_payload,
         "actual_data": _serialize_facts(facts),
         "planned_date": order.planned_date.isoformat() if order.planned_date else None,
@@ -205,7 +234,19 @@ def _engineering_orders_queryset() -> QuerySet[Order]:
             "color",
             "integration_facts",
         )
-        .prefetch_related("post_processings", "model_versions")
+        .prefetch_related(
+            "post_processings",
+            Prefetch(
+                "model_versions",
+                queryset=ModelVersion.objects.filter(is_current=True),
+                to_attr="_current_model_versions",
+            ),
+            Prefetch(
+                "assignments",
+                queryset=Assignment.objects.filter(is_current=True).select_related("printer__workshop"),
+                to_attr="_current_assignments",
+            ),
+        )
         .filter(status__in=ENGINEERING_VISIBLE_STATUSES)
         .order_by("created_at", "id")
     )
@@ -492,14 +533,43 @@ def export_load(query: ExportQuery) -> list[dict[str, Any]]:
     horizon_days = max(1, min(query.horizon_days, 90))
     now = timezone.now()
     since = now - timedelta(days=horizon_days)
-    params = catalog_services.get_tariff_params()
-    daily_hours = float(params.get("printer_hours_per_day", 20))
-    capacity_hours = daily_hours * horizon_days
+    horizon_end = now + timedelta(days=horizon_days)
+    params = dict(catalog_services.get_tariff_params())
+    params["load_horizon_days"] = horizon_days
+    printers = catalog_services.get_printer_specs()
+    from catalog.models import Printer as CatalogPrinter
 
-    scheduled_by_printer = {
-        p.printer_name: float(p.planned_hours)
-        for p in scheduling_services.get_load(now=now).get("printers", ())
+    tech_by_id = {
+        str(pid): tcode
+        for pid, tcode in CatalogPrinter.objects.select_related("technology").values_list(
+            "id", "technology__code"
+        )
     }
+    jobs = [
+        scheduling_engine.PlannedJob(
+            printer_id=str(a.printer_id),
+            start=a.planned_start,
+            end=a.planned_end,
+            hours=a.planned_hours,
+        )
+        for a in Assignment.objects.filter(
+            is_current=True,
+            order__status__in=(Status.PAID, Status.DISTRIBUTED, Status.PRINTING),
+            planned_end__gt=now,
+            planned_start__lt=horizon_end,
+        )
+    ]
+    printer_loads, _, capacity_hours = scheduling_engine.compute_load(
+        printers, jobs, now, params
+    )
+    scheduled_by_printer: dict[tuple[str, str], float] = {}
+    for pl in printer_loads:
+        if pl.planned_hours > 0:
+            p_spec = next((p for p in printers if p.id == pl.printer_id), None)
+            tech_code = tech_by_id.get(pl.printer_id) or (
+                p_spec.technology_id if p_spec else "UNKNOWN"
+            )
+            scheduled_by_printer[(pl.printer_name, tech_code)] = float(pl.planned_hours)
 
     queryset = (
         Order.objects.select_related("technology", "integration_facts")
@@ -530,6 +600,9 @@ def export_load(query: ExportQuery) -> list[dict[str, Any]]:
         }
     )
 
+    for (printer_name, technology), sched_hours in scheduled_by_printer.items():
+        buckets[(printer_name, technology)]["planned_hours"] = sched_hours
+
     for order in queryset:
         facts = getattr(order, "integration_facts", None)
         assignment = _first_attr(order, "_current_assignments")
@@ -548,9 +621,10 @@ def export_load(query: ExportQuery) -> list[dict[str, Any]]:
         elif order.status == Status.COMPLETED:
             bucket["completed_orders_count"] += 1
 
-        quote = _first_attr(order, "_current_quotes")
-        if quote is not None:
-            bucket["planned_hours"] += float(quote.print_hours)
+        if (printer_name, technology) not in scheduled_by_printer:
+            quote = _first_attr(order, "_current_quotes")
+            if quote is not None:
+                bucket["planned_hours"] += float(quote.print_hours)
 
         if facts is not None:
             if facts.actual_print_hours is not None:
@@ -561,10 +635,7 @@ def export_load(query: ExportQuery) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for (printer_name, technology), stats in sorted(buckets.items()):
         actual_hours = round(stats["actual_print_hours"], 3)
-        planned_hours = round(
-            scheduled_by_printer.get(printer_name, stats["planned_hours"]),
-            3,
-        )
+        planned_hours = round(stats["planned_hours"], 3)
         utilized = actual_hours if actual_hours > 0 else planned_hours
         load_percent = round(min(100.0, (utilized / capacity_hours) * 100.0), 2) if capacity_hours else 0.0
         rows.append(

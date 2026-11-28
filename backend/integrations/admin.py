@@ -28,6 +28,13 @@ class ApiClientAdminForm(forms.ModelForm):
         fields = ("name", "scopes", "is_active")
 
 
+def _safe_client_snapshot(obj) -> dict:
+    data = snapshot(obj)
+    if isinstance(data, dict):
+        data.pop("api_key_hash", None)
+    return data
+
+
 @admin.register(ApiClient)
 class ApiClientAdmin(AdminRoleMixin, AuditMixin, admin.ModelAdmin):
     form = ApiClientAdminForm
@@ -38,25 +45,46 @@ class ApiClientAdmin(AdminRoleMixin, AuditMixin, admin.ModelAdmin):
     actions = ("action_rotate_keys", "action_revoke_clients")
 
     def save_model(self, request, obj, form, change):
+        obj._audit_before = None
+        if change:
+            stored = self.model.objects.filter(pk=obj.pk).first()
+            if stored is not None:
+                obj._audit_before = _safe_client_snapshot(stored)
         if not change:
             raw_key, key_prefix, key_hash = generate_api_key()
             obj.key_prefix = key_prefix
             obj.api_key_hash = key_hash
-            super().save_model(request, obj, form, change)
+            admin.ModelAdmin.save_model(self, request, obj, form, change)
             messages.warning(
                 request,
                 f"API-ключ для «{obj.name}» создан (показывается только один раз): {raw_key}",
             )
         else:
-            super().save_model(request, obj, form, change)
+            admin.ModelAdmin.save_model(self, request, obj, form, change)
+
+    def save_related(self, request, form, formsets, change):
+        admin.ModelAdmin.save_related(self, request, form, formsets, change)
+        obj = form.instance
+        record(
+            request.user,
+            obj,
+            "UPDATE" if change else "CREATE",
+            getattr(obj, "_audit_before", None),
+            _safe_client_snapshot(obj),
+        )
+
+    def delete_model(self, request, obj):
+        pk, before = obj.pk, _safe_client_snapshot(obj)
+        admin.ModelAdmin.delete_model(self, request, obj)
+        record(request.user, obj, "DELETE", before, None, entity_id=pk)
 
     @admin.action(description="Перевыпустить API-ключ для выбранных клиентов")
     def action_rotate_keys(self, request, queryset):
         for client in queryset:
-            before = snapshot(client)
+            before = _safe_client_snapshot(client)
             issued = rotate_api_client_key(client.pk)
             client.refresh_from_db()
-            record(request.user, client, "UPDATE", before, snapshot(client))
+            record(request.user, client, "UPDATE", before, _safe_client_snapshot(client))
             messages.warning(
                 request,
                 f"Новый API-ключ для «{issued.name}» (показывается один раз): {issued.raw_api_key}",
@@ -66,15 +94,15 @@ class ApiClientAdmin(AdminRoleMixin, AuditMixin, admin.ModelAdmin):
     def action_revoke_clients(self, request, queryset):
         count = 0
         for client in queryset:
-            before = snapshot(client)
+            before = _safe_client_snapshot(client)
             updated = revoke_api_client(client.pk)
-            record(request.user, updated, "UPDATE", before, snapshot(updated))
+            record(request.user, updated, "UPDATE", before, _safe_client_snapshot(updated))
             count += 1
         messages.info(request, f"Отозвано интеграционных клиентов: {count}.")
 
 
 @admin.register(IntegrationOrderFacts)
-class IntegrationOrderFactsAdmin(AdminRoleMixin, admin.ModelAdmin):
+class IntegrationOrderFactsAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
     list_display = (
         "order",
         "printer_name",

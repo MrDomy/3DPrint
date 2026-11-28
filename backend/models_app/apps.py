@@ -1,4 +1,5 @@
 from django.apps import AppConfig
+from django.db import transaction
 from django.db.models.signals import post_delete
 
 
@@ -20,7 +21,7 @@ class ModelsAppConfig(AppConfig):
                 or ModelVersion.objects.filter(file=file_name).exists()
             ):
                 return
-            file_field.delete(save=False)
+            transaction.on_commit(lambda: file_field.delete(save=False))
 
         post_delete.connect(delete_file, sender="models_app.PrintModel")
         post_delete.connect(delete_file, sender="models_app.ModelVersion")

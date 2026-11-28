@@ -253,3 +253,33 @@ class PrintModelTests(APITransactionTestCase):
         shared_name = model.file.name
         v1.delete()
         self.assertTrue(model.file.storage.exists(shared_name))
+
+    def test_delete_blocked_for_non_draft_order_and_file_info_url(self):
+        from models_app.services import file_info
+        from orders import services as order_services
+
+        order = order_services.create_draft(self.user)
+        file = SimpleUploadedFile(
+            "standalone.stl",
+            trimesh.creation.box(extents=(10, 10, 10)).export(file_type="stl"),
+            content_type="model/stl",
+        )
+        created = self.client.post(
+            reverse("model-list-create"),
+            {"file": file},
+            format="multipart",
+        )
+        model = PrintModel.objects.get(pk=created.data["id"])
+        v1 = ModelVersion.objects.get(print_model=model, version=1)
+        self.assertEqual(
+            file_info(v1)["download_url"],
+            f"/api/models/{model.pk}/versions/1/file/",
+        )
+        v1.order = order
+        v1.save(update_fields=("order", "updated_at"))
+        order.status = "PAID"
+        order.save(update_fields=("status", "updated_at"))
+
+        del_resp = self.client.delete(reverse("model-detail", args=[model.pk]))
+        self.assertEqual(del_resp.status_code, status.HTTP_409_CONFLICT)
+        self.assertTrue(PrintModel.objects.filter(pk=model.pk).exists())

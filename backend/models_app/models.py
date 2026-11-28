@@ -99,6 +99,16 @@ class ModelVersion(BaseModel):
                 condition=Q(is_current=True),
                 name="uniq_current_model_version",
             ),
+            models.UniqueConstraint(
+                fields=("order", "version"),
+                condition=Q(order__isnull=False),
+                name="uniq_order_model_version_number",
+            ),
+            models.UniqueConstraint(
+                fields=("order",),
+                condition=Q(order__isnull=False, is_current=True),
+                name="uniq_order_current_model_version",
+            ),
         ]
         verbose_name = "версия 3D-модели"
         verbose_name_plural = "версии 3D-моделей"

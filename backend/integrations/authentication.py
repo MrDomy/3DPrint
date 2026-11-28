@@ -35,17 +35,21 @@ class ApiKeyAuthentication(authentication.BaseAuthentication):
         candidate_hash = hash_api_key(raw_key)
         client = ApiClient.objects.filter(api_key_hash=candidate_hash).first()
         if client is None or not hmac.compare_digest(client.api_key_hash, candidate_hash):
+            msg = "Недействительный API-ключ."
             raise exceptions.AuthenticationFailed(
                 {
                     "code": "INVALID_API_KEY",
-                    "message": "Недействительный API-ключ.",
+                    "detail": msg,
+                    "message": msg,
                 }
             )
         if not client.is_active:
+            msg = "API-ключ отозван или деактивирован."
             raise exceptions.AuthenticationFailed(
                 {
                     "code": "REVOKED_API_KEY",
-                    "message": "API-ключ отозван или деактивирован.",
+                    "detail": msg,
+                    "message": msg,
                 }
             )
 

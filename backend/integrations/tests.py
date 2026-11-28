@@ -385,3 +385,17 @@ class IntegrationAPITests(APITestCase):
             ).exists()
         )
         self.assertTrue(Notification.objects.filter(order=order, user=self.owner).exists())
+
+        from catalog.models import Printer
+        from scheduling.services import assign as sched_assign
+
+        printer = Printer.objects.get(name="FDM-01")
+        sched_assign(order=order, printer=printer, print_hours=2.0)
+        list_resp = self.client.get(
+            reverse("integration-order-list"),
+            HTTP_X_API_KEY=self.engineering_client.raw_api_key,
+        )
+        self.assertEqual(list_resp.status_code, status.HTTP_200_OK)
+        entry = next(i for i in list_resp.data["results"] if i["id"] == str(order.pk))
+        self.assertEqual(entry["assignment"]["printer_name"], "FDM-01")
+        self.assertTrue(entry["assignment"]["workshop_name"])

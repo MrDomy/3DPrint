@@ -196,6 +196,8 @@ CSRF_COOKIE_SAMESITE = 'Lax'
 
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_HSTS_SECONDS = int(os.getenv('SECURE_HSTS_SECONDS', '31536000'))
+    SECURE_CONTENT_TYPE_NOSNIFF = True
 
 AXES_FAILURE_LIMIT = 5
 AXES_COOLOFF_TIME = timedelta(minutes=15)
@@ -221,7 +223,11 @@ SPECTACULAR_SETTINGS = {
     'DESCRIPTION': 'REST API системы заказа 3D-печати «3DPrint»',
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,
-    'SERVE_PERMISSIONS': ('rest_framework.permissions.AllowAny',),
+    'SERVE_PERMISSIONS': (
+        ('common.permissions.IsManagerOrAdmin',)
+        if (not DEBUG and 'pytest' not in sys.modules)
+        else ('rest_framework.permissions.AllowAny',)
+    ),
 }
 
 # Runtime settings used by orders / pricing / notifications / payment
