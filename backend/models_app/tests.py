@@ -230,3 +230,26 @@ class PrintModelTests(APITransactionTestCase):
         model = PrintModel.objects.get(pk=response.data["id"])
         self.assertEqual(model.status, PrintModel.Status.VALIDATED)
         self.assertAlmostEqual(model.volume_cm3, 1.0, places=2)
+
+    def test_anonymous_access_returns_403_and_shared_file_survives_version_delete(self):
+        self.client.force_authenticate(user=None)
+        anon_resp = self.client.get(reverse("model-list-create"))
+        self.assertEqual(anon_resp.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_authenticate(self.user)
+        file = SimpleUploadedFile(
+            "shared.stl",
+            trimesh.creation.box(extents=(10, 10, 10)).export(file_type="stl"),
+            content_type="model/stl",
+        )
+        created = self.client.post(
+            reverse("model-list-create"),
+            {"file": file},
+            format="multipart",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED)
+        model = PrintModel.objects.get(pk=created.data["id"])
+        v1 = ModelVersion.objects.get(print_model=model, version=1)
+        shared_name = model.file.name
+        v1.delete()
+        self.assertTrue(model.file.storage.exists(shared_name))

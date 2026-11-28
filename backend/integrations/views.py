@@ -43,7 +43,7 @@ class BaseIntegrationView(APIView):
 
     def handle_service_error(self, error: IntegrationServiceError) -> Response:
         return Response(
-            {"code": error.code, "message": error.message},
+            {"code": error.code, "detail": error.message, "message": error.message},
             status=error.http_status,
         )
 
@@ -108,10 +108,12 @@ class IntegrationOrderStatusView(BaseIntegrationView):
     def post(self, request, pk: UUID):
         serializer = EngineeringStatusUpdateSerializer(data=request.data)
         if not serializer.is_valid():
+            msg = "Некорректные параметры обновления статуса."
             return Response(
                 {
                     "code": "VALIDATION_ERROR",
-                    "message": "Некорректные параметры обновления статуса.",
+                    "detail": msg,
+                    "message": msg,
                     "errors": serializer.errors,
                 },
                 status=status.HTTP_400_BAD_REQUEST,

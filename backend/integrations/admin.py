@@ -1,6 +1,10 @@
 from django import forms
 from django.contrib import admin, messages
 
+from catalog.admin import AuditMixin
+from catalog.audit import record, snapshot
+from common.admin import AdminRoleMixin, ReadOnlyAdminMixin
+
 from .contracts import ALL_SCOPES
 from .models import (
     ApiClient,
@@ -25,7 +29,7 @@ class ApiClientAdminForm(forms.ModelForm):
 
 
 @admin.register(ApiClient)
-class ApiClientAdmin(admin.ModelAdmin):
+class ApiClientAdmin(AdminRoleMixin, AuditMixin, admin.ModelAdmin):
     form = ApiClientAdminForm
     list_display = ("name", "key_prefix", "scopes", "is_active", "last_used_at", "created_at")
     list_filter = ("is_active",)
@@ -49,7 +53,10 @@ class ApiClientAdmin(admin.ModelAdmin):
     @admin.action(description="Перевыпустить API-ключ для выбранных клиентов")
     def action_rotate_keys(self, request, queryset):
         for client in queryset:
+            before = snapshot(client)
             issued = rotate_api_client_key(client.pk)
+            client.refresh_from_db()
+            record(request.user, client, "UPDATE", before, snapshot(client))
             messages.warning(
                 request,
                 f"Новый API-ключ для «{issued.name}» (показывается один раз): {issued.raw_api_key}",
@@ -59,13 +66,15 @@ class ApiClientAdmin(admin.ModelAdmin):
     def action_revoke_clients(self, request, queryset):
         count = 0
         for client in queryset:
-            revoke_api_client(client.pk)
+            before = snapshot(client)
+            updated = revoke_api_client(client.pk)
+            record(request.user, updated, "UPDATE", before, snapshot(updated))
             count += 1
         messages.info(request, f"Отозвано интеграционных клиентов: {count}.")
 
 
 @admin.register(IntegrationOrderFacts)
-class IntegrationOrderFactsAdmin(admin.ModelAdmin):
+class IntegrationOrderFactsAdmin(AdminRoleMixin, admin.ModelAdmin):
     list_display = (
         "order",
         "printer_name",
@@ -80,7 +89,7 @@ class IntegrationOrderFactsAdmin(admin.ModelAdmin):
 
 
 @admin.register(IntegrationStatusEvent)
-class IntegrationStatusEventAdmin(admin.ModelAdmin):
+class IntegrationStatusEventAdmin(ReadOnlyAdminMixin, admin.ModelAdmin):
     list_display = ("order", "event_type", "from_status", "to_status", "actor_client", "created_at")
     list_filter = ("event_type", "from_status", "to_status")
     search_fields = ("order__number", "reason")

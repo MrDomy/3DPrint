@@ -308,3 +308,80 @@ class IntegrationAPITests(APITestCase):
         )
         self.assertEqual(orders_csv.status_code, status.HTTP_200_OK)
         self.assertIn("'=CMD|calc", orders_csv.content.decode("utf-8"))
+
+    def test_portal_order_model_download_and_transition_version_notifications(self):
+        import struct
+        from catalog.models import Color, DeliveryMethod, PickupPoint
+        from notifications.models import Notification
+        from orders import services as order_services
+
+        def cube_stl():
+            pts = [
+                (0, 0, 0), (20, 0, 0), (20, 20, 0), (0, 20, 0),
+                (0, 0, 20), (20, 0, 20), (20, 20, 20), (0, 20, 20),
+            ]
+            tris = [
+                (0, 2, 1), (0, 3, 2), (4, 5, 6), (4, 6, 7),
+                (0, 1, 5), (0, 5, 4), (1, 2, 6), (1, 6, 5),
+                (2, 3, 7), (2, 7, 6), (3, 0, 4), (3, 4, 7),
+            ]
+            buf = bytearray(b"cube".ljust(80, b"\0") + struct.pack("<I", len(tris)))
+            for a, b, c in tris:
+                buf += struct.pack("<3f", 0.0, 0.0, 0.0)
+                for idx in (a, b, c):
+                    buf += struct.pack("<3f", *[float(v) for v in pts[idx]])
+                buf += struct.pack("<H", 0)
+            return bytes(buf)
+
+        col = Color.objects.get(name="белый")
+        dm = DeliveryMethod.objects.get(type="PICKUP")
+        pt = PickupPoint.objects.filter(delivery_method=dm).first()
+        order = order_services.create_draft(
+            self.owner,
+            {
+                "technology": str(self.tech.pk),
+                "material": str(self.material.pk),
+                "quality_profile": str(self.quality.pk),
+                "color": str(col.pk),
+                "delivery_method": str(dm.pk),
+                "pickup_point": str(pt.pk),
+            },
+        )
+        raw_stl = cube_stl()
+        mv = order_services.attach_model(order, self.owner, "portal_part.stl", raw_stl)
+        order_services.confirm(order, self.owner)
+        order.refresh_from_db()
+        self.assertEqual(order.status, Status.CHECKED)
+        self.assertTrue(ModelVersion.objects.filter(order=order, is_current=True).exists())
+        self.assertTrue(mv.validation_results.exists())
+
+        Order.objects.filter(pk=order.pk).update(status=Status.DISTRIBUTED)
+        order.refresh_from_db()
+        version_before = order.version
+
+        dl = self.client.get(
+            reverse("integration-order-model", args=[order.pk]),
+            HTTP_X_API_KEY=self.engineering_client.raw_api_key,
+        )
+        self.assertEqual(dl.status_code, status.HTTP_200_OK)
+        self.assertEqual(b"".join(dl.streaming_content), raw_stl)
+        dl.close()
+
+        resp = self.client.post(
+            reverse("integration-order-status", args=[order.pk]),
+            {"status": Status.PRINTING, "printer_name": "FDM-01"},
+            format="json",
+            HTTP_X_API_KEY=self.engineering_client.raw_api_key,
+        )
+        self.assertEqual(resp.status_code, status.HTTP_200_OK)
+        order.refresh_from_db()
+        self.assertEqual(order.version, version_before + 1)
+        self.assertTrue(
+            OrderEvent.objects.filter(
+                order=order,
+                type="STATUS_CHANGED",
+                from_status=Status.DISTRIBUTED,
+                to_status=Status.PRINTING,
+            ).exists()
+        )
+        self.assertTrue(Notification.objects.filter(order=order, user=self.owner).exists())

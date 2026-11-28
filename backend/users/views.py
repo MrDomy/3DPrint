@@ -1,9 +1,7 @@
 from axes.exceptions import AxesBackendPermissionDenied
 from axes.handlers.proxy import AxesProxyHandler
-from django.conf import settings
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.tokens import default_token_generator
-from django.core.mail import send_mail
 from django.middleware.csrf import get_token
 from django.utils.encoding import force_bytes, force_str
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
@@ -13,6 +11,8 @@ from rest_framework import generics, permissions, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+from orders.tasks import enqueue
 
 from .models import User
 from .serializers import (
@@ -32,10 +32,12 @@ def _confirm_password_reset(uid: str, token: str, new_password: str) -> Response
         user = None
 
     if user is None or not default_token_generator.check_token(user, token):
+        msg = "Ссылка восстановления недействительна или устарела."
         return Response(
             {
                 "code": "INVALID_RESET_TOKEN",
-                "message": "Ссылка восстановления недействительна или устарела.",
+                "detail": msg,
+                "message": msg,
             },
             status=status.HTTP_400_BAD_REQUEST,
         )
@@ -80,10 +82,12 @@ class AuthLoginView(APIView):
         credentials = {"username": email}
 
         if AxesProxyHandler.is_locked(request, credentials=credentials):
+            msg = "Учётная запись временно заблокирована после 5 неудачных попыток входа."
             return Response(
                 {
                     "code": "ACCOUNT_LOCKED",
-                    "message": "Учётная запись временно заблокирована после 5 неудачных попыток входа.",
+                    "detail": msg,
+                    "message": msg,
                 },
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
@@ -91,28 +95,34 @@ class AuthLoginView(APIView):
         try:
             user = authenticate(request=request, username=email, password=password)
         except AxesBackendPermissionDenied:
+            msg = "Учётная запись временно заблокирована после 5 неудачных попыток входа."
             return Response(
                 {
                     "code": "ACCOUNT_LOCKED",
-                    "message": "Учётная запись временно заблокирована после 5 неудачных попыток входа.",
+                    "detail": msg,
+                    "message": msg,
                 },
                 status=status.HTTP_429_TOO_MANY_REQUESTS,
             )
 
         if user is None:
+            msg = "Неверный email или пароль."
             return Response(
                 {
                     "code": "INVALID_CREDENTIALS",
-                    "message": "Неверный email или пароль.",
+                    "detail": msg,
+                    "message": msg,
                 },
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
         if not user.is_active:
+            msg = "Учётная запись деактивирована."
             return Response(
                 {
                     "code": "USER_INACTIVE",
-                    "message": "Учётная запись деактивирована.",
+                    "detail": msg,
+                    "message": msg,
                 },
                 status=status.HTTP_403_FORBIDDEN,
             )
@@ -162,18 +172,7 @@ class AuthPasswordResetView(APIView):
         if user is not None:
             uid = urlsafe_base64_encode(force_bytes(user.pk))
             token = default_token_generator.make_token(user)
-            base_url = getattr(settings, "FRONTEND_URL", "http://localhost:5173").rstrip("/")
-            send_mail(
-                subject="Восстановление пароля — 3DPrint",
-                message=(
-                    f"Ссылка для сброса: {base_url}/reset-password/{uid}/{token}\n"
-                    f"uid: {uid}\n"
-                    f"token: {token}\n"
-                ),
-                from_email=settings.DEFAULT_FROM_EMAIL,
-                recipient_list=[user.email],
-                fail_silently=False,
-            )
+            enqueue("users.tasks.send_password_reset_email", user.email, uid, token)
         return Response(
             {
                 "detail": (

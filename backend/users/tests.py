@@ -145,3 +145,42 @@ class UserModuleTests(APITestCase):
         schema = self.client.get(reverse("schema"))
         self.assertEqual(schema.status_code, status.HTTP_200_OK)
         self.assertIn("openapi", schema.content.decode("utf-8"))
+
+    def test_register_company_alias_login_detail_and_safe_smtp_failure(self):
+        from unittest.mock import patch
+
+        resp = self.client.post(
+            reverse("auth-register"),
+            {
+                "email": "company-alias@example.com",
+                "full_name": "ООО Тест",
+                "client_type": "COMPANY",
+                "company_name": "ООО Тест",
+                "password": "Strong-pass-123",
+                "consent": True,
+            },
+            format="json",
+        )
+        self.assertEqual(resp.status_code, status.HTTP_201_CREATED)
+        user = User.objects.get(email="company-alias@example.com")
+        self.assertEqual(user.client_type, User.ClientType.ORGANIZATION)
+
+        self.client.post(reverse("auth-logout"))
+        bad_login = self.client.post(
+            reverse("auth-login"),
+            {"email": "company-alias@example.com", "password": "Wrong-password"},
+            format="json",
+        )
+        self.assertEqual(bad_login.status_code, status.HTTP_401_UNAUTHORIZED)
+        self.assertEqual(bad_login.data["code"], "INVALID_CREDENTIALS")
+        self.assertTrue(bad_login.data.get("detail"))
+        self.assertEqual(bad_login.data["detail"], bad_login.data["message"])
+
+        with patch("users.tasks.send_mail", side_effect=OSError("SMTP down")):
+            with self.assertLogs("users.tasks", level="ERROR"):
+                reset_resp = self.client.post(
+                    reverse("auth-password-reset"),
+                    {"email": "company-alias@example.com"},
+                    format="json",
+                )
+        self.assertEqual(reset_resp.status_code, status.HTTP_200_OK)

@@ -3,10 +3,13 @@ import struct
 import zipfile
 import zlib
 from io import BytesIO
+from pathlib import Path
+from types import SimpleNamespace
 from typing import BinaryIO
 
 import numpy as np
 import trimesh
+from django.conf import settings
 from lxml.etree import XMLSyntaxError
 
 from .contracts import (
@@ -36,7 +39,7 @@ DEFAULT_PRINTER_BOUNDS_MM: dict[str, tuple[tuple[float, float, float], ...]] = {
     "DMLS": ((250.0, 250.0, 300.0),),
 }
 TECH_MATERIALS: dict[str, set[str]] = {
-    "FDM": {"pla", "abs", "нейлон (pa12)", "нейлон", "nylon", "petg"},
+    "FDM": {"pla", "abs", "нейлон (pa12)", "нейлон", "nylon"},
     "SLA": {"стандартная смола", "высокопрочная смола", "resin"},
     "DMLS": {"нержавеющая сталь 316l", "сталь 316l"},
 }
@@ -246,12 +249,124 @@ def _fits_any_printer(
     return False
 
 
+def _catalog_printer_bounds(technology: str | None) -> tuple[tuple[float, float, float], ...] | None:
+    if not technology:
+        return None
+    try:
+        from catalog import services as catalog_services
+        from catalog.models import Technology
+
+        tech_obj = Technology.objects.filter(code__iexact=technology).first()
+        if tech_obj is not None:
+            specs = [
+                p.dims_mm
+                for p in catalog_services.get_printer_specs(include_inactive=True)
+                if p.technology_id == str(tech_obj.pk)
+            ]
+            if specs:
+                return tuple(specs)
+    except Exception:
+        pass
+    return DEFAULT_PRINTER_BOUNDS_MM.get(technology)
+
+
+def _catalog_min_wall_thickness(technology: str | None) -> float | None:
+    if not technology:
+        return None
+    try:
+        from catalog import services as catalog_services
+
+        params = catalog_services.get_tariff_params()
+        thin_map = params.get("thin_wall_mm")
+        if isinstance(thin_map, dict) and technology in thin_map:
+            return float(thin_map[technology])
+    except Exception:
+        pass
+    return MIN_WALL_THICKNESS_MM.get(technology)
+
+
+def _check_catalog_compatibility(
+    context: ValidationContext,
+    *,
+    extension: str,
+    body_count: int,
+) -> list[ValidationFinding] | None:
+    try:
+        from catalog import services as catalog_services
+        from catalog.models import (
+            Color,
+            Material,
+            PostProcessing,
+            QualityProfile,
+            Technology,
+        )
+
+        if not Technology.objects.exists():
+            return None
+        tech_obj = (
+            Technology.objects.filter(code__iexact=context.technology).first()
+            if context.technology
+            else None
+        )
+        mat_obj = (
+            Material.objects.filter(name__iexact=context.material.strip()).first()
+            if context.material
+            else None
+        )
+        qual_obj = (
+            QualityProfile.objects.filter(
+                technology=tech_obj,
+                name__iexact=context.quality_profile.strip(),
+            ).first()
+            if tech_obj and context.quality_profile
+            else (
+                QualityProfile.objects.filter(
+                    name__iexact=context.quality_profile.strip()
+                ).first()
+                if context.quality_profile
+                else None
+            )
+        )
+        col_obj = (
+            Color.objects.filter(name__iexact=context.color.strip()).first()
+            if context.color
+            else None
+        )
+        if not (tech_obj and mat_obj and qual_obj and col_obj):
+            return None
+        pps = list(
+            PostProcessing.objects.filter(
+                name__in=[opt.strip() for opt in context.post_processing if opt and opt.strip()]
+            )
+        )
+        issues = catalog_services.check_compatibility(
+            technology=tech_obj,
+            material=mat_obj,
+            quality_profile=qual_obj,
+            color=col_obj,
+            post_processings=pps,
+            model_format=extension.lstrip(".").upper(),
+            body_count=body_count,
+        )
+        return [_finding("E-05", "error", issue.message) for issue in issues]
+    except Exception:
+        return None
+
+
 def _check_compatibility_errors(
     context: ValidationContext,
     *,
     extension: str,
     body_count: int,
 ) -> list[ValidationFinding]:
+    catalog_errors = _check_catalog_compatibility(
+        context,
+        extension=extension,
+        body_count=body_count,
+    )
+    if catalog_errors is not None:
+        return catalog_errors
+
     errors: list[ValidationFinding] = []
     tech = context.technology.upper() if context.technology else None
     material = context.material.strip().lower() if context.material else None
@@ -470,9 +585,7 @@ def validate_model_file(
                     "Нет ни одного активного принтера, прошедшего жёсткий фильтр распределения.",
                 )
             )
-        bounds_list = context.printer_bounds_mm or (
-            DEFAULT_PRINTER_BOUNDS_MM.get(technology) if technology else None
-        )
+        bounds_list = context.printer_bounds_mm or _catalog_printer_bounds(technology)
         if bounds_list is not None and not _fits_any_printer(dimensions_mm, bounds_list):
             findings.append(
                 _finding(
@@ -507,7 +620,7 @@ def validate_model_file(
             )
         )
 
-    thickness_threshold = MIN_WALL_THICKNESS_MM.get(technology or "")
+    thickness_threshold = _catalog_min_wall_thickness(technology)
     if thickness_threshold is not None:
         minimum_thickness = _minimum_sampled_thickness(mesh)
         if minimum_thickness is not None and minimum_thickness < thickness_threshold:
@@ -538,4 +651,332 @@ def validate_model_file(
         dimensions_mm,
         needs_support=needs_support,
         volume_cm3=volume_cm3,
+    )
+
+
+def check_upload(file_name: str, data: bytes) -> str:
+    """Быстрая проверка формата, сигнатуры и целостности файла при загрузке."""
+    from orders.exceptions import DomainError
+
+    ext = Path(file_name or "").suffix.lower()
+    if ext not in SUPPORTED_FORMATS:
+        raise DomainError("E-01: Допустимы только файлы STL, OBJ и 3MF.", "E-01")
+    max_bytes = getattr(settings, "MAX_UPLOAD_BYTES", MAX_FILE_SIZE)
+    if len(data) > max_bytes:
+        raise DomainError("E-01: Размер файла превышает 50 МБ.", "E-01")
+    if not data:
+        raise DomainError("E-02: Файл пуст или повреждён.", "E-02")
+
+    detected_type = _detect_file_type(data)
+    if detected_type == "zip" and ext == ".3mf":
+        raise DomainError("E-02: Архив 3MF не содержит модель.", "E-02")
+    if detected_type is None:
+        raise DomainError("E-02: Файл повреждён или не содержит модель.", "E-02")
+    if detected_type != SUPPORTED_FORMATS[ext]:
+        raise DomainError(
+            "E-01: Содержимое файла не соответствует формату STL, OBJ или 3MF.",
+            "E-01",
+        )
+    if ext == ".3mf":
+        archive_finding = _validate_3mf_archive(data)
+        if archive_finding is not None:
+            raise DomainError(f"E-02: {archive_finding.message}", "E-02")
+
+    try:
+        mesh = _load_mesh(data, ext[1:])
+    except (
+        IndexError,
+        KeyError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+        XMLSyntaxError,
+        zipfile.BadZipFile,
+        struct.error,
+    ):
+        raise DomainError("E-02: Файл повреждён или не может быть разобран.", "E-02")
+    if mesh is None or isinstance(mesh, trimesh.points.PointCloud) or len(mesh.faces) == 0:
+        raise DomainError("E-02: Модель не содержит полигональной сетки.", "E-02")
+    if ext == ".3mf" and _scale_3mf_to_mm(mesh) is None:
+        raise DomainError("E-02: В 3MF указана неизвестная единица измерения.", "E-02")
+    vertices = np.asarray(mesh.vertices, dtype=np.float64)
+    if not np.isfinite(vertices).all():
+        raise DomainError("E-02: Координаты модели содержат NaN или Infinity.", "E-02")
+
+    return SUPPORTED_FORMATS[ext].upper()
+
+
+def analyze_mesh_bytes(file_name: str, data: bytes) -> dict:
+    """Разбирает геометрию 3D-модели и возвращает метрики для версии модели и валидации."""
+    ext = Path(file_name or "").suffix.lower()
+    check_upload(file_name, data)
+    mesh = _load_mesh(data, ext[1:])
+    if ext == ".3mf":
+        _scale_3mf_to_mm(mesh)
+
+    watertight = bool(mesh.is_watertight)
+    repaired = False
+    if not watertight:
+        try:
+            trimesh.repair.fill_holes(mesh)
+            trimesh.repair.fix_normals(mesh)
+            repaired = bool(mesh.is_watertight)
+        except Exception:
+            pass
+
+    extents = np.asarray(mesh.extents, dtype=np.float64)
+    bbox = [round(float(x), 2) for x in extents]
+    body_count = max(len(mesh.split(only_watertight=False)), 1)
+    vol_mm3 = abs(float(mesh.volume)) if len(mesh.faces) > 0 else 0.0
+    volume_cm3 = round(vol_mm3 / 1000.0, 4) if np.isfinite(vol_mm3) and vol_mm3 > 0 else 0.0
+
+    min_thickness = _minimum_sampled_thickness(mesh)
+    if min_thickness is None:
+        area = float(mesh.area) if mesh.area else 0.0
+        min_dim = min(float(x) for x in extents) if len(extents) else 0.0
+        min_thickness = min(min_dim, (vol_mm3 / area) * 2.0) if area else min_dim
+
+    needs_support = _has_supported_overhang(mesh)
+    return {
+        "bbox": bbox,
+        "volume_cm3": volume_cm3,
+        "body_count": int(body_count),
+        "analysis": {
+            "watertight": watertight,
+            "repaired": repaired,
+            "min_thickness_mm": round(float(min_thickness), 4),
+            "needs_support": needs_support,
+        },
+    }
+
+
+def _fits_printer(printer_dims, bbox) -> bool:
+    dims_sorted = sorted(float(x) for x in printer_dims)
+    b_sorted = sorted(float(x) for x in bbox)
+    return all(b_sorted[i] <= dims_sorted[i] + 1e-9 for i in range(3))
+
+
+def validate(order, mv):
+    """Валидация модели заказа с использованием catalog.services и сохранением ValidationResultRecord."""
+    from catalog import dto as catalog_dto
+    from catalog import services as catalog_services
+    from models_app.models import PrintModel, ValidationResultRecord
+
+    params = catalog_services.get_tariff_params()
+    issues: list[dict[str, str]] = []
+
+    analysis = getattr(mv, "analysis", None) or {}
+    body_count = getattr(mv, "body_count", None)
+    if not analysis and getattr(mv, "file", None):
+        try:
+            with mv.file.open("rb") as fh:
+                analyzed = analyze_mesh_bytes(mv.file_name, fh.read())
+            analysis = analyzed["analysis"]
+            body_count = body_count or analyzed["body_count"]
+        except Exception:
+            analysis = {}
+
+    body_count = int(body_count or 1)
+    bbox = [mv.bbox_x or 0, mv.bbox_y or 0, mv.bbox_z or 0]
+    tech, material = order.technology, order.material
+    pps = list(order.post_processings.all())
+
+    if (mv.volume_cm3 or 0) <= 0 or body_count < 1:
+        issues.append(
+            {
+                "code": "E-03",
+                "message": "Модель вырождена: нулевой объём или нет твёрдых тел.",
+            }
+        )
+
+    fits_tech = True
+    tech_printers = []
+    if tech:
+        tech_printers = [
+            p
+            for p in catalog_services.get_printer_specs(include_inactive=True)
+            if p.technology_id == str(tech.pk)
+        ]
+        if tech_printers and not any(_fits_printer(p.dims_mm, bbox) for p in tech_printers):
+            fits_tech = False
+            issues.append(
+                {
+                    "code": "E-04",
+                    "message": "Габариты модели превышают область печати всех принтеров выбранной технологии.",
+                }
+            )
+
+    compat_errors = []
+    if tech and material and order.quality_profile and order.color:
+        compat_issues = catalog_services.check_compatibility(
+            technology=tech,
+            material=material,
+            quality_profile=order.quality_profile,
+            color=order.color,
+            post_processings=pps,
+            delivery_method=order.delivery_method,
+            pickup_point=order.pickup_point,
+            model_format=(mv.format or "").upper(),
+            body_count=body_count,
+        )
+        for ci in compat_issues:
+            compat_errors.append(ci.message)
+            issues.append({"code": ci.code, "message": ci.message})
+
+    if tech and material and fits_tech and not compat_errors:
+        mat_spec = catalog_services.get_material_spec(material.pk)
+        req_spec = None
+        if tech.code == "DMLS":
+            req_spec = catalog_dto.SPEC_METAL
+        elif mat_spec.required_specialization != catalog_dto.SPEC_NONE:
+            req_spec = mat_spec.required_specialization
+        else:
+            non_large = [
+                p
+                for p in tech_printers
+                if p.specialization != catalog_dto.SPEC_LARGE_FORMAT
+            ]
+            if non_large and not any(_fits_printer(p.dims_mm, bbox) for p in non_large):
+                req_spec = catalog_dto.SPEC_LARGE_FORMAT
+
+        eligible = [
+            p
+            for p in tech_printers
+            if p.status == catalog_dto.PRINTER_ACTIVE
+            and mat_spec.id in p.material_ids
+            and (order.color is None or str(order.color.pk) in mat_spec.color_ids)
+            and _fits_printer(p.dims_mm, bbox)
+            and (not req_spec or p.specialization == req_spec)
+            and (p.specialization == catalog_dto.SPEC_NONE or p.is_main_workshop)
+        ]
+        if not eligible:
+            issues.append(
+                {
+                    "code": "E-06",
+                    "message": "Не найден принтер, удовлетворяющий жёстким условиям.",
+                }
+            )
+
+    if analysis.get("watertight") is False:
+        msg = "Сетка не замкнута (есть отверстия)."
+        if analysis.get("repaired"):
+            msg += " Выполнено автоматическое исправление."
+        issues.append({"code": "W-01", "message": msg})
+
+    thin_map = params.get("thin_wall_mm", MIN_WALL_THICKNESS_MM)
+    if (
+        tech
+        and analysis.get("min_thickness_mm") is not None
+        and analysis["min_thickness_mm"] < thin_map.get(tech.code, 0.8)
+    ):
+        issues.append(
+            {
+                "code": "W-02",
+                "message": "Обнаружены слишком тонкие стенки для выбранной технологии.",
+            }
+        )
+
+    needs_support = bool(analysis.get("needs_support"))
+    if needs_support:
+        issues.append(
+            {
+                "code": "W-03",
+                "message": "Обнаружены нависания более 45°: потребуются поддержки.",
+            }
+        )
+
+    has_assembly = any(
+        getattr(p, "code", "") == "ASSEMBLY" or p.name == "Сборка" for p in pps
+    )
+    if body_count > 1 and not has_assembly:
+        issues.append(
+            {
+                "code": "W-04",
+                "message": "Модель состоит из нескольких тел, а «Сборка» не выбрана.",
+            }
+        )
+
+    if bbox and max(bbox) > 0 and (min(bbox) < 1 or max(bbox) > 1000):
+        issues.append(
+            {
+                "code": "W-05",
+                "message": "Подозрительные единицы измерения: габарит < 1 мм или > 1000 мм.",
+            }
+        )
+
+    if any(i["code"].startswith("E-") for i in issues):
+        verdict = "ERROR"
+    elif issues:
+        verdict = "WARNING"
+    else:
+        verdict = "OK"
+
+    if getattr(mv, "_state", None) is not None and not mv._state.adding:
+        ValidationResultRecord.objects.create(
+            model_version=mv,
+            verdict=verdict,
+            issues=issues,
+            needs_support=needs_support,
+        )
+        pm = mv.print_model
+        pm.status = (
+            PrintModel.Status.REJECTED
+            if verdict == "ERROR"
+            else PrintModel.Status.VALIDATED
+        )
+        pm.validation_errors = [item["message"] for item in issues]
+        existing_result = dict(pm.validation_result or {})
+        existing_result.update(
+            {
+                "state": "completed",
+                "valid": verdict != "ERROR",
+                "verdict": verdict,
+                "findings": issues,
+                "dimensions_mm": bbox,
+                "volume_cm3": mv.volume_cm3,
+                "needs_support": needs_support,
+            }
+        )
+        pm.validation_result = existing_result
+        pm.save(
+            update_fields=(
+                "status",
+                "validation_errors",
+                "validation_result",
+                "updated_at",
+            )
+        )
+
+    result = {
+        "version": mv.version,
+        "verdict": verdict,
+        "issues": issues,
+        "needs_support": needs_support,
+    }
+    meta = dict(order.model_meta or {})
+    meta["validation"] = result
+    order.model_meta = meta
+    order.save(update_fields=["model_meta", "updated_at"])
+    return SimpleNamespace(**result)
+
+
+def latest_for(mv):
+    """Последний результат валидации для версии модели."""
+    from models_app.models import ValidationResultRecord
+
+    if mv is None or getattr(mv, "_state", None) is None:
+        return None
+    record = (
+        ValidationResultRecord.objects.filter(model_version=mv)
+        .order_by("-created_at")
+        .first()
+    )
+    if record is None:
+        return None
+    return SimpleNamespace(
+        version=mv.version,
+        verdict=record.verdict,
+        issues=record.issues,
+        needs_support=record.needs_support,
     )

@@ -22,6 +22,7 @@ def _is_staff_role(user) -> bool:
 
 class PrintModelListCreateView(generics.ListCreateAPIView):
     serializer_class = PrintModelSerializer
+    permission_classes = (permissions.IsAuthenticated,)
 
     def get_queryset(self):
         return PrintModel.objects.filter(owner=self.request.user)
@@ -29,6 +30,7 @@ class PrintModelListCreateView(generics.ListCreateAPIView):
 
 class PrintModelDetailView(generics.RetrieveDestroyAPIView):
     serializer_class = PrintModelSerializer
+    permission_classes = (permissions.IsAuthenticated,)
 
     def get_queryset(self):
         return PrintModel.objects.filter(owner=self.request.user)
@@ -36,6 +38,7 @@ class PrintModelDetailView(generics.RetrieveDestroyAPIView):
 
 class PrintModelVersionListCreateView(generics.ListCreateAPIView):
     serializer_class = ModelVersionSerializer
+    permission_classes = (permissions.IsAuthenticated,)
 
     def _get_model(self):
         qs = PrintModel.objects.filter(pk=self.kwargs["pk"])

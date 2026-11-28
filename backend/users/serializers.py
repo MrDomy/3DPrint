@@ -38,7 +38,10 @@ class AuthRegisterSerializer(serializers.Serializer):
     last_name = serializers.CharField(max_length=150, required=False, allow_blank=True)
     phone = serializers.CharField(max_length=20, required=False, allow_blank=True, default="")
     client_type = serializers.ChoiceField(
-        choices=User.ClientType.choices,
+        choices=[
+            *User.ClientType.choices,
+            ("COMPANY", "Организация"),
+        ],
         required=False,
         default=User.ClientType.INDIVIDUAL,
     )
@@ -70,6 +73,8 @@ class AuthRegisterSerializer(serializers.Serializer):
             last_name = parts[1] if len(parts) > 1 else ""
         attrs["first_name"] = first_name
         attrs["last_name"] = last_name
+        if attrs.get("client_type") == "COMPANY":
+            attrs["client_type"] = User.ClientType.ORGANIZATION
         if (
             attrs.get("client_type") == User.ClientType.ORGANIZATION
             and not attrs.get("company_name", "").strip()

@@ -32,10 +32,10 @@ export default function Register() {
         <Field label="Тип клиента">
           <select className="input" value={f.client_type} onChange={set('client_type')}>
             <option value="INDIVIDUAL">Физическое лицо</option>
-            <option value="COMPANY">Юридическое лицо</option>
+            <option value="ORGANIZATION">Юридическое лицо</option>
           </select>
         </Field>
-        {f.client_type === 'COMPANY' && <Field label="Название организации"><input className="input" required value={f.company_name} onChange={set('company_name')} /></Field>}
+        {f.client_type === 'ORGANIZATION' && <Field label="Название организации"><input className="input" required value={f.company_name} onChange={set('company_name')} /></Field>}
         <Field label="Пароль (не менее 8 символов)"><input className="input" type="password" required minLength={8} value={f.password} onChange={set('password')} /></Field>
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" className="mt-1" checked={consent} onChange={e => setConsent(e.target.checked)} required />

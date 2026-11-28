@@ -28,7 +28,19 @@ if not SECRET_KEY and not DEBUG:
 
 
 ALLOWED_HOSTS = os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1,backend').split(',')
-CSRF_TRUSTED_ORIGINS = os.getenv('CSRF_TRUSTED_ORIGINS', 'http://localhost:5173').split(',')
+CSRF_TRUSTED_ORIGINS = os.getenv(
+    'CSRF_TRUSTED_ORIGINS',
+    'http://localhost:5173,http://127.0.0.1:5173,http://localhost,http://127.0.0.1',
+).split(',')
+CORS_ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv(
+        'CORS_ALLOWED_ORIGINS',
+        'http://localhost:5173,http://127.0.0.1:5173,http://localhost,http://127.0.0.1',
+    ).split(',')
+    if origin.strip()
+]
+CORS_ALLOW_CREDENTIALS = True
 
 
 EMAIL_BACKEND = os.getenv(
@@ -182,15 +194,22 @@ SESSION_COOKIE_SECURE = os.getenv(
 CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
 CSRF_COOKIE_SAMESITE = 'Lax'
 
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
 AXES_FAILURE_LIMIT = 5
 AXES_COOLOFF_TIME = timedelta(minutes=15)
-AXES_LOCKOUT_PARAMETERS = ['username', 'ip_address']
+AXES_LOCKOUT_PARAMETERS = [['username', 'ip_address']]
+AXES_IPWARE_META_PRECEDENCE_ORDER = ['HTTP_X_FORWARDED_FOR', 'REMOTE_ADDR']
 AXES_RESET_ON_SUCCESS = True
 
 REST_FRAMEWORK = {
     'DEFAULT_SCHEMA_CLASS': 'drf_spectacular.openapi.AutoSchema',
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'rest_framework.authentication.SessionAuthentication',
+    ),
+    'DEFAULT_PERMISSION_CLASSES': (
+        'rest_framework.permissions.IsAuthenticated',
     ),
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 50,
@@ -202,6 +221,7 @@ SPECTACULAR_SETTINGS = {
     'DESCRIPTION': 'REST API системы заказа 3D-печати «3DPrint»',
     'VERSION': '1.0.0',
     'SERVE_INCLUDE_SCHEMA': False,
+    'SERVE_PERMISSIONS': ('rest_framework.permissions.AllowAny',),
 }
 
 # Runtime settings used by orders / pricing / notifications / payment
@@ -229,7 +249,7 @@ if USE_S3_STORAGE:
                 'access_key': os.getenv('AWS_ACCESS_KEY_ID', os.getenv('MINIO_ROOT_USER', 'minioadmin')),
                 'secret_key': os.getenv('AWS_SECRET_ACCESS_KEY', os.getenv('MINIO_ROOT_PASSWORD', 'minioadmin')),
                 'bucket_name': os.getenv('MINIO_BUCKET_NAME', '3dprint-models'),
-                'endpoint_url': os.getenv('AWS_S3_ENDPOINT_URL', 'http://minio:9000'),
+                'endpoint_url': os.getenv('AWS_S3_ENDPOINT_URL') or os.getenv('MINIO_ENDPOINT', 'http://minio:9000'),
                 'region_name': os.getenv('AWS_S3_REGION_NAME', 'us-east-1'),
                 'addressing_style': 'path',
                 'signature_version': 's3v4',

@@ -1,9 +1,14 @@
 import logging
+from pathlib import Path
 from uuid import UUID
 
 from botocore.exceptions import BotoCoreError, ClientError
+from django.core.files.base import ContentFile
+from django.db import transaction
+from django.db.models import Max
 
 from validation.api import ValidationContext, ValidationFinding, validate_file
+from validation.services import analyze_mesh_bytes
 
 from .contracts import ModelValidationOutcome
 from .models import ModelVersion, PrintModel, ValidationResultRecord
@@ -227,3 +232,147 @@ def _save_storage_error(
         errors=(message,),
         verdict=None if retryable else "ERROR",
     )
+
+
+def _hydrate_version_metrics(mv: ModelVersion | None) -> ModelVersion | None:
+    if mv is None:
+        return None
+    vr = getattr(mv.print_model, "validation_result", None) or {}
+    version_metrics = (vr.get("version_metrics") or {}).get(str(mv.version))
+    if isinstance(version_metrics, dict):
+        mv.body_count = version_metrics.get("body_count", 1)
+        mv.analysis = version_metrics.get("analysis", {})
+    else:
+        mv.body_count = getattr(mv, "body_count", 1)
+        mv.analysis = getattr(mv, "analysis", {})
+    return mv
+
+
+@transaction.atomic
+def add_version(order, file_name: str, data: bytes) -> ModelVersion:
+    """Создать новую версию 3D-модели для заказа через models_app + validation."""
+    metrics = analyze_mesh_bytes(file_name, data)
+    ext = Path(file_name or "model.stl").suffix.lower().lstrip(".")
+    fmt = ext if ext in {"stl", "obj", "3mf"} else "stl"
+    safe_name = Path(file_name or f"model.{fmt}").name[:255]
+    bbox = metrics["bbox"]
+
+    existing = (
+        ModelVersion.objects.select_for_update()
+        .filter(order=order)
+        .select_related("print_model")
+        .order_by("-version")
+        .first()
+    )
+    if existing is not None:
+        pm = PrintModel.objects.select_for_update().get(pk=existing.print_model_id)
+        last_ver = (
+            ModelVersion.objects.filter(print_model=pm)
+            .aggregate(max_ver=Max("version"))
+            .get("max_ver")
+            or 0
+        )
+        next_ver = last_ver + 1
+        ModelVersion.objects.filter(print_model=pm, is_current=True).update(is_current=False)
+        ModelVersion.objects.filter(order=order, is_current=True).update(is_current=False)
+    else:
+        next_ver = 1
+        pm = PrintModel(
+            owner=order.client,
+            draft_id=str(order.pk),
+            original_name=safe_name,
+            format=fmt,
+            size=len(data),
+        )
+
+    mv = ModelVersion(
+        print_model=pm,
+        order=order,
+        version=next_ver,
+        file_name=safe_name,
+        format=fmt,
+        size_bytes=len(data),
+        bbox_x=bbox[0],
+        bbox_y=bbox[1],
+        bbox_z=bbox[2],
+        volume_cm3=metrics["volume_cm3"],
+        is_current=True,
+    )
+    mv.file.save(safe_name, ContentFile(data), save=False)
+    mv.storage_key = mv.file.name
+
+    pm.file = mv.file.name
+    pm.original_name = safe_name
+    pm.format = fmt
+    pm.size = len(data)
+    pm.width_mm = bbox[0]
+    pm.height_mm = bbox[1]
+    pm.depth_mm = bbox[2]
+    pm.volume_cm3 = metrics["volume_cm3"]
+    vr_meta = dict(pm.validation_result or {})
+    ver_map = dict(vr_meta.get("version_metrics") or {})
+    ver_map[str(next_ver)] = {
+        "body_count": metrics["body_count"],
+        "analysis": metrics["analysis"],
+    }
+    vr_meta["version_metrics"] = ver_map
+    pm.validation_result = vr_meta
+    pm.save()
+
+    mv.save()
+    mv.body_count = metrics["body_count"]
+    mv.analysis = metrics["analysis"]
+    return mv
+
+
+def current_version(order) -> ModelVersion | None:
+    mv = (
+        ModelVersion.objects.select_related("print_model")
+        .filter(order=order, is_current=True)
+        .first()
+    )
+    if mv is None:
+        mv = (
+            ModelVersion.objects.select_related("print_model")
+            .filter(order=order)
+            .order_by("-version", "-created_at")
+            .first()
+        )
+    return _hydrate_version_metrics(mv)
+
+
+def get_version(order, version_num: int) -> ModelVersion | None:
+    mv = (
+        ModelVersion.objects.select_related("print_model")
+        .filter(order=order, version=int(version_num))
+        .first()
+    )
+    return _hydrate_version_metrics(mv)
+
+
+@transaction.atomic
+def clone_current(src_order, dst_order) -> ModelVersion | None:
+    mv = current_version(src_order)
+    if mv is None:
+        return None
+    data = read_bytes(mv)
+    return add_version(dst_order, mv.file_name, data)
+
+
+def file_info(mv: ModelVersion) -> dict:
+    return {
+        "url": None,
+        "download_url": (
+            f"/api/orders/{mv.order_id}/model/{mv.version}/download"
+            if mv.order_id
+            else f"/api/models/{mv.print_model_id}/versions/{mv.version}/download/"
+        ),
+        "file_name": mv.file_name,
+        "format": (mv.format or "").upper(),
+        "size_bytes": mv.size_bytes,
+    }
+
+
+def read_bytes(mv: ModelVersion) -> bytes:
+    with mv.file.open("rb") as fh:
+        return fh.read()

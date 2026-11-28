@@ -9,8 +9,18 @@ class ModelsAppConfig(AppConfig):
 
     def ready(self):
         def delete_file(sender, instance, **kwargs):
-            if instance.file:
-                instance.file.delete(save=False)
+            file_field = getattr(instance, "file", None)
+            file_name = getattr(file_field, "name", "")
+            if not file_field or not file_name:
+                return
+            from .models import ModelVersion, PrintModel
+
+            if (
+                PrintModel.objects.filter(file=file_name).exists()
+                or ModelVersion.objects.filter(file=file_name).exists()
+            ):
+                return
+            file_field.delete(save=False)
 
         post_delete.connect(delete_file, sender="models_app.PrintModel")
         post_delete.connect(delete_file, sender="models_app.ModelVersion")

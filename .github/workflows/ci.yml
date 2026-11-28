@@ -52,6 +52,7 @@ jobs:
     - name: Check for missing migrations
       if: hashFiles('backend/requirements.txt') != ''
       env:
+        POSTGRES_HOST: localhost
         DJANGO_SETTINGS_MODULE: config.settings
         SECRET_KEY: test-secret
       run: |
@@ -83,6 +84,9 @@ jobs:
 
     - name: Install dependencies
       run: cd frontend && npm ci
+
+    - name: Run tests
+      run: cd frontend && npm test
 
     - name: Build
       run: cd frontend && npm run build

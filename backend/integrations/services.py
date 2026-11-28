@@ -1,16 +1,20 @@
 import csv
 from collections import defaultdict
 from datetime import datetime, time, timedelta
-from decimal import Decimal
 from io import StringIO
 from typing import Any
 from uuid import UUID
 
 from django.db import transaction
-from django.db.models import QuerySet
+from django.db.models import Prefetch, QuerySet
 from django.utils import timezone
 
+from catalog import services as catalog_services
+from orders import services as order_services
 from orders.models import Order, OrderEvent, Status
+from pricing.models import Quote
+from scheduling import services as scheduling_services
+from scheduling.models import Assignment
 
 from .contracts import (
     EngineeringStatusCommand,
@@ -33,7 +37,6 @@ ENGINEERING_VISIBLE_STATUSES: tuple[str, ...] = (
     Status.POST_PROCESSING,
     Status.READY,
 )
-DAILY_PRINTER_WORK_HOURS = Decimal("20")
 CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -340,14 +343,10 @@ def update_engineering_order_status(
 
     status_changed = new_status != previous_status
     if status_changed:
-        order.status = new_status
-        order.save(update_fields=("status", "updated_at"))
-        OrderEvent.objects.create(
-            order=order,
-            actor=None,
-            type="INTEGRATION_STATUS_CHANGED",
-            from_status=previous_status,
-            to_status=new_status,
+        order_services.transition(
+            order,
+            new_status,
+            role=order_services.INTEGRATION,
             reason=command.reason,
             payload={
                 "integration_client": client.name if client else None,
@@ -402,6 +401,11 @@ def _apply_date_range(queryset: QuerySet, query: ExportQuery, field: str = "crea
     return queryset
 
 
+def _first_attr(order: Order, attr_name: str):
+    items = getattr(order, attr_name, None) or ()
+    return items[0] if items else None
+
+
 def export_orders(query: ExportQuery) -> list[dict[str, Any]]:
     queryset = (
         Order.objects.select_related(
@@ -412,7 +416,13 @@ def export_orders(query: ExportQuery) -> list[dict[str, Any]]:
             "color",
             "integration_facts",
         )
-        .prefetch_related("quotes")
+        .prefetch_related(
+            Prefetch(
+                "quotes",
+                queryset=Quote.objects.filter(is_current=True),
+                to_attr="_current_quotes",
+            )
+        )
         .order_by("-created_at", "-id")
     )
     if query.status:
@@ -422,7 +432,7 @@ def export_orders(query: ExportQuery) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for order in queryset:
         facts = getattr(order, "integration_facts", None)
-        quote = order.quotes.filter(is_current=True).first()
+        quote = _first_attr(order, "_current_quotes")
         rows.append(
             {
                 "order_id": str(order.pk),
@@ -482,11 +492,29 @@ def export_load(query: ExportQuery) -> list[dict[str, Any]]:
     horizon_days = max(1, min(query.horizon_days, 90))
     now = timezone.now()
     since = now - timedelta(days=horizon_days)
-    capacity_hours = float(DAILY_PRINTER_WORK_HOURS * horizon_days)
+    params = catalog_services.get_tariff_params()
+    daily_hours = float(params.get("printer_hours_per_day", 20))
+    capacity_hours = daily_hours * horizon_days
+
+    scheduled_by_printer = {
+        p.printer_name: float(p.planned_hours)
+        for p in scheduling_services.get_load(now=now).get("printers", ())
+    }
 
     queryset = (
         Order.objects.select_related("technology", "integration_facts")
-        .prefetch_related("quotes", "assignments__printer")
+        .prefetch_related(
+            Prefetch(
+                "quotes",
+                queryset=Quote.objects.filter(is_current=True),
+                to_attr="_current_quotes",
+            ),
+            Prefetch(
+                "assignments",
+                queryset=Assignment.objects.filter(is_current=True).select_related("printer"),
+                to_attr="_current_assignments",
+            ),
+        )
         .filter(created_at__gte=since)
         .order_by("created_at")
     )
@@ -504,7 +532,7 @@ def export_load(query: ExportQuery) -> list[dict[str, Any]]:
 
     for order in queryset:
         facts = getattr(order, "integration_facts", None)
-        assignment = order.assignments.filter(is_current=True).first()
+        assignment = _first_attr(order, "_current_assignments")
         if facts and facts.printer_name:
             printer_name = facts.printer_name
         elif assignment is not None:
@@ -520,7 +548,7 @@ def export_load(query: ExportQuery) -> list[dict[str, Any]]:
         elif order.status == Status.COMPLETED:
             bucket["completed_orders_count"] += 1
 
-        quote = order.quotes.filter(is_current=True).first()
+        quote = _first_attr(order, "_current_quotes")
         if quote is not None:
             bucket["planned_hours"] += float(quote.print_hours)
 
@@ -533,7 +561,10 @@ def export_load(query: ExportQuery) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for (printer_name, technology), stats in sorted(buckets.items()):
         actual_hours = round(stats["actual_print_hours"], 3)
-        planned_hours = round(stats["planned_hours"], 3)
+        planned_hours = round(
+            scheduled_by_printer.get(printer_name, stats["planned_hours"]),
+            3,
+        )
         utilized = actual_hours if actual_hours > 0 else planned_hours
         load_percent = round(min(100.0, (utilized / capacity_hours) * 100.0), 2) if capacity_hours else 0.0
         rows.append(

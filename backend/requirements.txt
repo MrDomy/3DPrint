@@ -19,6 +19,8 @@ inflection==0.5.1
 jmespath==1.1.0
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
+lxml==6.2.0
+networkx==3.7
 numpy==2.5.4
 psycopg2-binary==2.9.13
 pycparser==3.12
