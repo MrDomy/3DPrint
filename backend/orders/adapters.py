@@ -320,7 +320,10 @@ def read_model_bytes(mv) -> bytes:
 def check_upload_prevalidate(file_name: str, data: bytes) -> str:
     ext_fn = _service_attr('validation.services', 'check_upload') or _service_attr('validation.mesh', 'check_upload')
     if ext_fn:
-        return ext_fn(file_name, data)
+        try:
+            return ext_fn(file_name, data, parse_mesh=False)
+        except TypeError:
+            return ext_fn(file_name, data)
     return _check_upload_fallback(file_name, data)
 
 

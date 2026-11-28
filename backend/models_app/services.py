@@ -2,6 +2,8 @@ import logging
 from pathlib import Path
 from uuid import UUID
 
+import boto3
+from botocore.config import Config as BotoConfig
 from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
 from django.core.files.base import ContentFile
@@ -369,20 +371,29 @@ def file_info(mv: ModelVersion) -> dict:
     if (
         getattr(settings, "USE_S3_STORAGE", False)
         and public_endpoint
-        and getattr(mv, "file", None)
+        and getattr(mv, "storage_key", "")
     ):
         try:
-            raw_url = mv.file.url
-            internal_endpoint = (
-                settings.STORAGES.get("default", {})
-                .get("OPTIONS", {})
-                .get("endpoint_url", "")
-                .rstrip("/")
+            options = settings.STORAGES.get("default", {}).get("OPTIONS", {})
+            s3_client = boto3.client(
+                "s3",
+                endpoint_url=public_endpoint,
+                aws_access_key_id=options.get("access_key"),
+                aws_secret_access_key=options.get("secret_key"),
+                region_name=options.get("region_name", "us-east-1"),
+                config=BotoConfig(
+                    signature_version="s3v4",
+                    s3={"addressing_style": "path"},
+                ),
             )
-            if internal_endpoint and raw_url.startswith(internal_endpoint):
-                presigned_url = public_endpoint + raw_url[len(internal_endpoint):]
-            else:
-                presigned_url = raw_url
+            presigned_url = s3_client.generate_presigned_url(
+                "get_object",
+                Params={
+                    "Bucket": options.get("bucket_name", "3dprint-models"),
+                    "Key": mv.storage_key,
+                },
+                ExpiresIn=int(options.get("querystring_expire", 300)),
+            )
         except Exception:
             presigned_url = None
     return {

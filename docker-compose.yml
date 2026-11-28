@@ -65,7 +65,7 @@ services:
     container_name: 3dprint_backend
     command: >
       sh -c "python manage.py migrate --noinput &&
-      python manage.py loaddata initial_catalog &&
+      python -c 'import os, django; os.environ.setdefault(\"DJANGO_SETTINGS_MODULE\", \"config.settings\"); django.setup(); from catalog.models import Technology; from django.core.management import call_command; None if Technology.objects.exists() else call_command(\"loaddata\", \"initial_catalog\")' &&
       python manage.py collectstatic --noinput &&
       python /scripts/init_s3.py &&
       python manage.py runserver 0.0.0.0:8000"

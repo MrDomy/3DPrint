@@ -21,6 +21,8 @@ from .contracts import (
 
 MAX_FILE_SIZE = 50 * 1024 * 1024
 MAX_3MF_UNCOMPRESSED_SIZE = 256 * 1024 * 1024
+MAX_3MF_ENTRIES = 2000
+MAX_3MF_RATIO = 100
 MAX_THICKNESS_SAMPLES = 2048
 OVERHANG_THRESHOLD_DEGREES = 45.0
 SUPPORTED_FORMATS = {
@@ -127,12 +129,48 @@ def _validate_3mf_archive(content: bytes) -> ValidationFinding | None:
     try:
         with zipfile.ZipFile(BytesIO(content)) as archive:
             members = archive.infolist()
-            expanded_size = sum(member.file_size for member in members)
+            if not members or len(members) > MAX_3MF_ENTRIES:
+                return _finding(
+                    "E-02",
+                    "error",
+                    "Недопустимое количество файлов в архиве 3MF.",
+                )
+            expanded_size = 0
+            compressed_size = 0
+            for member in members:
+                if getattr(member, "flag_bits", 0) & 0x1:
+                    return _finding(
+                        "E-02",
+                        "error",
+                        "Зашифрованные архивы 3MF не поддерживаются.",
+                    )
+                fsize = getattr(member, "file_size", 0) or 0
+                csize = getattr(member, "compress_size", 0) or 0
+                expanded_size += fsize
+                compressed_size += csize
+                if csize and fsize / csize > MAX_3MF_RATIO and fsize > 1024 * 1024:
+                    return _finding(
+                        "E-02",
+                        "error",
+                        "Подозрительная степень сжатия в архиве 3MF.",
+                    )
             if expanded_size > MAX_3MF_UNCOMPRESSED_SIZE:
                 return _finding(
                     "E-02",
                     "error",
                     "Объём распакованных данных 3MF превышает 256 МиБ.",
+                )
+            if (
+                expanded_size > 1024 * 1024
+                and compressed_size == 0
+            ) or (
+                expanded_size > 1024 * 1024
+                and expanded_size / compressed_size > MAX_3MF_RATIO
+            ):
+                return _finding(
+                    "E-02",
+                    "error",
+                    "Подозрительная степень сжатия в архиве 3MF.",
                 )
             if "3D/3dmodel.model" not in archive.namelist():
                 return _finding(
@@ -300,6 +338,7 @@ def _check_catalog_compatibility(
             QualityProfile,
             Technology,
         )
+        from django.db.models import Q
 
         if not Technology.objects.exists():
             return None
@@ -334,11 +373,23 @@ def _check_catalog_compatibility(
         )
         if not (tech_obj and mat_obj and qual_obj and col_obj):
             return None
-        pps = list(
-            PostProcessing.objects.filter(
-                name__in=[opt.strip() for opt in context.post_processing if opt and opt.strip()]
-            )
-        )
+        pp_query = Q()
+        has_pp_filter = False
+        for opt in context.post_processing:
+            cleaned = (opt or "").strip()
+            if cleaned:
+                pp_query |= Q(name__iexact=cleaned) | Q(code__iexact=cleaned)
+                has_pp_filter = True
+        pps = list(PostProcessing.objects.filter(pp_query)) if has_pp_filter else []
+        if context.assembly_selected and not any(
+            getattr(p, "requires_multibody_3mf", False) for p in pps
+        ):
+            assembly_pp = PostProcessing.objects.filter(
+                requires_multibody_3mf=True,
+                is_active=True,
+            ).first()
+            if assembly_pp is not None:
+                pps.append(assembly_pp)
         issues = catalog_services.check_compatibility(
             technology=tech_obj,
             material=mat_obj,
@@ -654,7 +705,34 @@ def validate_model_file(
     )
 
 
-def check_upload(file_name: str, data: bytes) -> str:
+def _load_and_validate_mesh(ext: str, data: bytes):
+    from orders.exceptions import DomainError
+
+    try:
+        mesh = _load_mesh(data, ext[1:])
+    except (
+        IndexError,
+        KeyError,
+        OSError,
+        RuntimeError,
+        TypeError,
+        ValueError,
+        XMLSyntaxError,
+        zipfile.BadZipFile,
+        struct.error,
+    ):
+        raise DomainError("E-02: Файл повреждён или не может быть разобран.", "E-02")
+    if mesh is None or isinstance(mesh, trimesh.points.PointCloud) or len(mesh.faces) == 0:
+        raise DomainError("E-02: Модель не содержит полигональной сетки.", "E-02")
+    if ext == ".3mf" and _scale_3mf_to_mm(mesh) is None:
+        raise DomainError("E-02: В 3MF указана неизвестная единица измерения.", "E-02")
+    vertices = np.asarray(mesh.vertices, dtype=np.float64)
+    if not np.isfinite(vertices).all():
+        raise DomainError("E-02: Координаты модели содержат NaN или Infinity.", "E-02")
+    return mesh
+
+
+def check_upload(file_name: str, data: bytes, *, parse_mesh: bool = True) -> str:
     """Быстрая проверка формата, сигнатуры и целостности файла при загрузке."""
     from orders.exceptions import DomainError
 
@@ -682,38 +760,17 @@ def check_upload(file_name: str, data: bytes) -> str:
         if archive_finding is not None:
             raise DomainError(f"E-02: {archive_finding.message}", "E-02")
 
-    try:
-        mesh = _load_mesh(data, ext[1:])
-    except (
-        IndexError,
-        KeyError,
-        OSError,
-        RuntimeError,
-        TypeError,
-        ValueError,
-        XMLSyntaxError,
-        zipfile.BadZipFile,
-        struct.error,
-    ):
-        raise DomainError("E-02: Файл повреждён или не может быть разобран.", "E-02")
-    if mesh is None or isinstance(mesh, trimesh.points.PointCloud) or len(mesh.faces) == 0:
-        raise DomainError("E-02: Модель не содержит полигональной сетки.", "E-02")
-    if ext == ".3mf" and _scale_3mf_to_mm(mesh) is None:
-        raise DomainError("E-02: В 3MF указана неизвестная единица измерения.", "E-02")
-    vertices = np.asarray(mesh.vertices, dtype=np.float64)
-    if not np.isfinite(vertices).all():
-        raise DomainError("E-02: Координаты модели содержат NaN или Infinity.", "E-02")
+    if parse_mesh:
+        _load_and_validate_mesh(ext, data)
 
     return SUPPORTED_FORMATS[ext].upper()
 
 
 def analyze_mesh_bytes(file_name: str, data: bytes) -> dict:
-    """Разбирает геометрию 3D-модели и возвращает метрики для версии модели и валидации."""
+    """Разбирает геометрию 3D-модели за один проход и возвращает метрики."""
     ext = Path(file_name or "").suffix.lower()
-    check_upload(file_name, data)
-    mesh = _load_mesh(data, ext[1:])
-    if ext == ".3mf":
-        _scale_3mf_to_mm(mesh)
+    check_upload(file_name, data, parse_mesh=False)
+    mesh = _load_and_validate_mesh(ext, data)
 
     watertight = bool(mesh.is_watertight)
     repaired = False

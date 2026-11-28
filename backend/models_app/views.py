@@ -48,6 +48,12 @@ class PrintModelDetailView(generics.RetrieveDestroyAPIView):
         super().perform_destroy(instance)
 
 
+class ModelInOrderVersionError(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "Нельзя изменять 3D-модель, привязанную к заказу."
+    default_code = "model_in_order"
+
+
 class PrintModelVersionListCreateView(generics.ListCreateAPIView):
     serializer_class = ModelVersionSerializer
     permission_classes = (permissions.IsAuthenticated,)
@@ -71,8 +77,8 @@ class PrintModelVersionListCreateView(generics.ListCreateAPIView):
         ).first()
         if model is None:
             return Response({"detail": "Модель не найдена."}, status=status.HTTP_404_NOT_FOUND)
-        if model.versions.filter(order__isnull=False).exclude(order__status="DRAFT").exists():
-            raise ModelInActiveOrderError()
+        if model.versions.filter(order__isnull=False).exists():
+            raise ModelInOrderVersionError()
         serializer = ModelVersionUploadSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         version = serializer.create_for_model(model, request.user.pk)
