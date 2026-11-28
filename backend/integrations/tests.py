@@ -299,8 +299,13 @@ class IntegrationAPITests(APITestCase):
             HTTP_X_API_KEY=self.reporting_client.raw_api_key,
         )
         self.assertEqual(load_json.status_code, status.HTTP_200_OK)
-        self.assertEqual(load_json.data["count"], 1)
-        self.assertEqual(load_json.data["results"][0]["actual_print_hours"], 1.2)
+        self.assertGreaterEqual(load_json.data["count"], 1)
+        cmd_row = next(
+            (r for r in load_json.data["results"] if r["printer_name"] == "=CMD|calc"),
+            None,
+        )
+        self.assertIsNotNone(cmd_row)
+        self.assertEqual(cmd_row["actual_print_hours"], 1.2)
 
         orders_csv = self.client.get(
             reverse("integration-export-orders") + "?format=csv",

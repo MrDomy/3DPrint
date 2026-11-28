@@ -365,9 +365,24 @@ def clone_current(src_order, dst_order) -> ModelVersion | None:
 
 def file_info(mv: ModelVersion) -> dict:
     presigned_url = None
-    if getattr(settings, "USE_S3_STORAGE", False) and getattr(mv, "file", None):
+    public_endpoint = getattr(settings, "MINIO_PUBLIC_ENDPOINT", "")
+    if (
+        getattr(settings, "USE_S3_STORAGE", False)
+        and public_endpoint
+        and getattr(mv, "file", None)
+    ):
         try:
-            presigned_url = mv.file.url
+            raw_url = mv.file.url
+            internal_endpoint = (
+                settings.STORAGES.get("default", {})
+                .get("OPTIONS", {})
+                .get("endpoint_url", "")
+                .rstrip("/")
+            )
+            if internal_endpoint and raw_url.startswith(internal_endpoint):
+                presigned_url = public_endpoint + raw_url[len(internal_endpoint):]
+            else:
+                presigned_url = raw_url
         except Exception:
             presigned_url = None
     return {

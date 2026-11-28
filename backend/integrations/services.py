@@ -464,6 +464,7 @@ def export_orders(query: ExportQuery) -> list[dict[str, Any]]:
                 to_attr="_current_quotes",
             )
         )
+        .exclude(status=Status.DRAFT)
         .order_by("-created_at", "-id")
     )
     if query.status:
@@ -564,12 +565,11 @@ def export_load(query: ExportQuery) -> list[dict[str, Any]]:
     )
     scheduled_by_printer: dict[tuple[str, str], float] = {}
     for pl in printer_loads:
-        if pl.planned_hours > 0:
-            p_spec = next((p for p in printers if p.id == pl.printer_id), None)
-            tech_code = tech_by_id.get(pl.printer_id) or (
-                p_spec.technology_id if p_spec else "UNKNOWN"
-            )
-            scheduled_by_printer[(pl.printer_name, tech_code)] = float(pl.planned_hours)
+        p_spec = next((p for p in printers if p.id == pl.printer_id), None)
+        tech_code = tech_by_id.get(pl.printer_id) or (
+            p_spec.technology_id if p_spec else "UNKNOWN"
+        )
+        scheduled_by_printer[(pl.printer_name, tech_code)] = float(pl.planned_hours)
 
     queryset = (
         Order.objects.select_related("technology", "integration_facts")
@@ -586,6 +586,7 @@ def export_load(query: ExportQuery) -> list[dict[str, Any]]:
             ),
         )
         .filter(created_at__gte=since)
+        .exclude(status__in=(Status.DRAFT, Status.CANCELLED, Status.REJECTED))
         .order_by("created_at")
     )
 

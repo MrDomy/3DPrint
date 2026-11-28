@@ -283,3 +283,15 @@ class PrintModelTests(APITransactionTestCase):
         del_resp = self.client.delete(reverse("model-detail", args=[model.pk]))
         self.assertEqual(del_resp.status_code, status.HTTP_409_CONFLICT)
         self.assertTrue(PrintModel.objects.filter(pk=model.pk).exists())
+
+        v2_file = SimpleUploadedFile(
+            "v2.stl",
+            trimesh.creation.box(extents=(15, 15, 15)).export(file_type="stl"),
+            content_type="model/stl",
+        )
+        ver_resp = self.client.post(
+            reverse("model-version-list-create", args=[model.pk]),
+            {"file": v2_file},
+            format="multipart",
+        )
+        self.assertEqual(ver_resp.status_code, status.HTTP_409_CONFLICT)

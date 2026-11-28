@@ -71,6 +71,8 @@ class PrintModelVersionListCreateView(generics.ListCreateAPIView):
         ).first()
         if model is None:
             return Response({"detail": "Модель не найдена."}, status=status.HTTP_404_NOT_FOUND)
+        if model.versions.filter(order__isnull=False).exclude(order__status="DRAFT").exists():
+            raise ModelInActiveOrderError()
         serializer = ModelVersionUploadSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         version = serializer.create_for_model(model, request.user.pk)

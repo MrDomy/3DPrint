@@ -247,6 +247,7 @@ RQ_QUEUES = {
 }
 
 USE_S3_STORAGE = os.getenv('USE_S3_STORAGE', 'False').lower() in ('1', 'true', 'yes')
+MINIO_PUBLIC_ENDPOINT = os.getenv('MINIO_PUBLIC_ENDPOINT', '').strip().rstrip('/')
 if USE_S3_STORAGE:
     STORAGES = {
         'default': {
