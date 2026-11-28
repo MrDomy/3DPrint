@@ -119,8 +119,13 @@ class PasswordResetRequestSerializer(serializers.Serializer):
 class PasswordResetConfirmSerializer(serializers.Serializer):
     uid = serializers.CharField()
     token = serializers.CharField()
-    new_password = serializers.CharField(write_only=True, trim_whitespace=False)
+    new_password = serializers.CharField(write_only=True, required=False, trim_whitespace=False)
+    password = serializers.CharField(write_only=True, required=False, trim_whitespace=False)
 
-    def validate_new_password(self, value):
-        validate_password(value)
-        return value
+    def validate(self, attrs):
+        raw_password = attrs.get("new_password") or attrs.get("password")
+        if not raw_password:
+            raise serializers.ValidationError({"new_password": "Укажите новый пароль."})
+        validate_password(raw_password)
+        attrs["new_password"] = raw_password
+        return attrs

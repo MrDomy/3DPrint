@@ -162,10 +162,11 @@ class AuthPasswordResetView(APIView):
         if user is not None:
             uid = urlsafe_base64_encode(force_bytes(user.pk))
             token = default_token_generator.make_token(user)
+            base_url = getattr(settings, "FRONTEND_URL", "http://localhost:5173").rstrip("/")
             send_mail(
                 subject="Восстановление пароля — 3DPrint",
                 message=(
-                    f"Для восстановления пароля используйте параметры:\n"
+                    f"Ссылка для сброса: {base_url}/reset-password/{uid}/{token}\n"
                     f"uid: {uid}\n"
                     f"token: {token}\n"
                 ),
