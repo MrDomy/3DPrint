@@ -4,7 +4,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.urls import reverse
 from rest_framework import status
-from rest_framework.test import APITestCase
+from rest_framework.test import APITransactionTestCase
 
 from catalog.models import Material, QualityProfile, Technology
 from models_app.models import ModelVersion, PrintModel
@@ -22,7 +22,7 @@ from .contracts import ENGINEERING_READ, ENGINEERING_WRITE, EXPORT_READ
 from .models import ApiClient, IntegrationOrderFacts, IntegrationStatusEvent
 
 
-class IntegrationAPITests(APITestCase):
+class IntegrationAPITests(APITransactionTestCase):
     def setUp(self):
         call_command("loaddata", "initial_catalog", verbosity=0)
         self.owner = User.objects.create_user(

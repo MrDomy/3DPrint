@@ -43,7 +43,7 @@ jobs:
 
     - name: Verify key packages are installed
       run: |
-        python -c "import gunicorn, trimesh, numpy, structlog, axes, argon2; print('All required packages imported successfully')"
+        python -c "import gunicorn, trimesh, numpy, lxml, networkx, rtree, structlog, axes, argon2; print('All required packages imported successfully')"
 
     - name: Lint with flake8
       run: |
