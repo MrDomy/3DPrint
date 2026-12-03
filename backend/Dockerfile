@@ -19,7 +19,7 @@ RUN if [ "$INSTALL_DEV" = "true" ] ; then pip install --no-cache-dir -r requirem
 
 COPY . .
 
-RUN chown -R appuser:appuser /app
+RUN mkdir -p /app/staticfiles && chown -R appuser:appuser /app
 USER appuser
 
 EXPOSE 8000

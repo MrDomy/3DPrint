@@ -40,11 +40,11 @@ def model_dto(mv):
     return {
         'version': mv.version,
         'file_name': mv.file_name,
-        'format': mv.format,
+        'format': (mv.format or '').upper(),
         'size_bytes': mv.size_bytes,
         'bbox': [mv.bbox_x, mv.bbox_y, mv.bbox_z],
         'volume_cm3': mv.volume_cm3,
-        'body_count': mv.body_count,
+        'body_count': getattr(mv, 'body_count', 1),
         'analysis': getattr(mv, 'analysis', {}),
     }
 

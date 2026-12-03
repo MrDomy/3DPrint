@@ -63,9 +63,16 @@ services:
       args:
         - INSTALL_DEV=true
     container_name: 3dprint_backend
-    command: python manage.py runserver 0.0.0.0:8000
+    command: >
+      sh -c "python manage.py migrate --noinput &&
+      python -c 'import os, django; os.environ.setdefault(\"DJANGO_SETTINGS_MODULE\", \"config.settings\"); django.setup(); from catalog.models import Technology; from django.core.management import call_command; None if Technology.objects.exists() else call_command(\"loaddata\", \"initial_catalog\")' &&
+      python manage.py collectstatic --noinput &&
+      python /scripts/init_s3.py &&
+      python manage.py runserver 0.0.0.0:8000"
     volumes:
       - ./backend:/app
+      - ./scripts:/scripts:ro
+      - static_data:/app/staticfiles
     ports:
       - "8000:8000"
     env_file:
@@ -94,6 +101,21 @@ services:
       db:
         condition: service_healthy
 
+  notifications-worker:
+    image: 3dprint_backend
+    container_name: 3dprint_notifications_worker
+    command: python manage.py retry_notifications --loop
+    volumes:
+      - ./backend:/app
+    env_file:
+      - .env
+    depends_on:
+      backend:
+        condition: service_started
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
   frontend:
     build: ./frontend
     container_name: 3dprint_frontend
@@ -103,8 +125,23 @@ services:
       - ./frontend:/app
       - /app/node_modules
     environment:
-      - VITE_API_URL=http://localhost:8000/api
+      - VITE_API_URL=/api
+      - VITE_PROXY_TARGET=http://backend:8000
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: 3dprint_nginx
+    ports:
+      - "80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - static_data:/var/www/static:ro
+    depends_on:
+      - frontend
+      - backend
+    restart: unless-stopped
 
 volumes:
   postgres_data:
   minio_data:
+  static_data:

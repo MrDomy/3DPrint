@@ -43,7 +43,7 @@ jobs:
 
     - name: Verify key packages are installed
       run: |
-        python -c "import gunicorn, trimesh, numpy, structlog, axes, argon2; print('All required packages imported successfully')"
+        python -c "import gunicorn, trimesh, numpy, lxml, networkx, rtree, structlog, axes, argon2; print('All required packages imported successfully')"
 
     - name: Lint with flake8
       run: |
@@ -52,11 +52,13 @@ jobs:
     - name: Check for missing migrations
       if: hashFiles('backend/requirements.txt') != ''
       env:
+        POSTGRES_HOST: localhost
         DJANGO_SETTINGS_MODULE: config.settings
         SECRET_KEY: test-secret
       run: |
         cd backend
         python manage.py makemigrations --check --dry-run
+        python manage.py spectacular --file /tmp/openapi.yml
 
     - name: Run tests with pytest
       env:
@@ -82,6 +84,9 @@ jobs:
 
     - name: Install dependencies
       run: cd frontend && npm ci
+
+    - name: Run tests
+      run: cd frontend && npm test
 
     - name: Build
       run: cd frontend && npm run build

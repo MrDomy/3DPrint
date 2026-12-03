@@ -67,9 +67,11 @@ export async function api<T = any>(path: string, opts: Opts = {}): Promise<T> {
     data = null
   }
   if (!res.ok) {
-    let msg: string = data?.detail || ''
+    let msg: string = data?.detail || data?.message || ''
     if (!msg && data && typeof data === 'object') {
-      msg = Object.values(data).flat().join(' ')
+      const rest = { ...data }
+      delete rest.code
+      msg = Object.values(rest).flat().join(' ')
     }
     if (res.status === 403 && /CSRF/i.test(msg)) msg = 'Сессия устарела. Обновите страницу и повторите действие.'
     if (!msg) msg = `Ошибка запроса (${res.status}).`
