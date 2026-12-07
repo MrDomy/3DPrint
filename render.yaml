@@ -1,126 +1,128 @@
-name: Release
+# Blueprint тестового стенда 3DPrint на Render (бесплатные тарифы).
+# Render: New > Blueprint > выбрать репозиторий и ветку develop.
+# Устройство: статический сайт (SPA) проксирует /api, /admin, /static и /health в сервис
+# 3dprint-api, поэтому для браузера всё находится на одном адресе (сессии и CSRF работают).
+# Если имя 3dprint-api занято, Render добавит к адресу суффикс: поправьте destination в routes.
 
-# Запускается тегом v*.*.* (gitflow: тег ставится на main после слияния release/*)
-on:
-  push:
-    tags: [ "v*.*.*" ]
+databases:
+  - name: 3dprint-db
+    plan: free # бесплатная база живёт 30 дней, потом нужно пересоздать или перейти на платный план
+    region: frankfurt
+    databaseName: app
+    user: app
+    ipAllowList: [] # только внутренняя сеть Render
 
-permissions:
-  contents: read
+services:
+  - type: keyvalue
+    name: 3dprint-cache
+    plan: free # данные хранятся в памяти и пропадают при перезапуске
+    region: frankfurt
+    ipAllowList: []
 
-concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  - type: web
+    name: 3dprint-api
+    runtime: docker
+    plan: free # засыпает через ~15 минут без запросов, первый запрос после сна медленный
+    region: frankfurt # должен совпадать с регионом базы
+    branch: develop
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    dockerCommand: sh /app/docker/entrypoint.sh # миграции, статика, справочники, администратор, gunicorn
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    buildFilter:
+      paths:
+        - backend/**
+    envVars:
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DEBUG
+        value: "False"
+      - key: ALLOWED_HOSTS
+        value: .onrender.com
+      - key: CSRF_TRUSTED_ORIGINS
+        value: https://*.onrender.com # после запуска можно сузить до адреса статического сайта
+      - key: SECURE_HSTS_SECONDS
+        value: "0"
+      - key: SERVE_STATIC
+        value: "True" # статику админки отдаёт Django (нужна правка config/urls.py, см. RENDER.md)
+      # База данных
+      - key: POSTGRES_HOST
+        fromDatabase: { name: 3dprint-db, property: host }
+      - key: POSTGRES_PORT
+        fromDatabase: { name: 3dprint-db, property: port }
+      - key: POSTGRES_DB
+        fromDatabase: { name: 3dprint-db, property: database }
+      - key: POSTGRES_USER
+        fromDatabase: { name: 3dprint-db, property: user }
+      - key: POSTGRES_PASSWORD
+        fromDatabase: { name: 3dprint-db, property: password }
+      # Redis (на бесплатном тарифе нет фонового worker, поэтому задачи идут синхронно)
+      - key: REDIS_HOST
+        fromService: { type: keyvalue, name: 3dprint-cache, property: host }
+      - key: REDIS_PORT
+        fromService: { type: keyvalue, name: 3dprint-cache, property: port }
+      - key: TASKS_SYNC
+        value: "True"
+      # Почта: исходящие SMTP-порты на бесплатном тарифе закрыты, письма уходят в лог
+      - key: EMAIL_BACKEND
+        value: django.core.mail.backends.console.EmailBackend
+      - key: PAY_STUB_ENABLED
+        value: "True"
+      # Ресурсы бесплатного экземпляра небольшие
+      - key: GUNICORN_WORKERS
+        value: "1"
+      - key: GUNICORN_THREADS
+        value: "4"
+      - key: GUNICORN_TIMEOUT
+        value: "120"
+      # Первый запуск и самовосстановление: справочники и администратор создаются при старте
+      - key: LOAD_INITIAL_CATALOG
+        value: "true"
+      - key: DJANGO_SUPERUSER_EMAIL
+        sync: false # Render спросит значение при создании Blueprint
+      - key: DJANGO_SUPERUSER_PASSWORD
+        sync: false
+      # Файлы моделей на бесплатном тарифе не сохраняются между перезапусками.
+      # Для постоянного хранения подключите S3-совместимое хранилище (значения задайте в панели Render):
+      # USE_S3_STORAGE=true, AWS_S3_ENDPOINT_URL, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY,
+      # MINIO_BUCKET_NAME, AWS_S3_REGION_NAME
 
-jobs:
-  verify:
-    name: Validate release files
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v4
-    - name: Validate production compose file
-      env:
-        MINIO_IMAGE: example/minio:ci
-        MINIO_ROOT_USER: ci
-        MINIO_ROOT_PASSWORD: ci
-      run: |
-        cp .env.prod.example .env.prod
-        docker compose --env-file .env.prod -f docker-compose.prod.yml config -q
-
-  images:
-    name: Build and push ${{ matrix.name }} image
-    needs: verify
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      matrix:
-        include:
-          - name: backend
-            context: ./backend
-          - name: web
-            context: ./frontend
-    steps:
-    - uses: actions/checkout@v4
-
-    - name: Prepare image name and version
-      run: |
-        echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-        echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}-${{ matrix.name }}" >> "$GITHUB_ENV"
-
-    - uses: docker/setup-buildx-action@v3
-
-    - name: Log in to GitHub Container Registry
-      uses: docker/login-action@v3
-      with:
-        registry: ghcr.io
-        username: ${{ github.actor }}
-        password: ${{ secrets.GITHUB_TOKEN }}
-
-    - name: Build and push
-      uses: docker/build-push-action@v6
-      with:
-        context: ${{ matrix.context }}
-        target: prod
-        push: true
-        tags: |
-          ${{ env.IMAGE }}:${{ env.VERSION }}
-          ${{ env.IMAGE }}:latest
-        cache-from: type=gha,scope=${{ matrix.name }}
-        cache-to: type=gha,scope=${{ matrix.name }},mode=max
-
-  github-release:
-    name: Create GitHub Release
-    needs: images
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-    - uses: actions/checkout@v4
-    - name: Create release with notes and deployment files
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: |
-        gh release create "$GITHUB_REF_NAME" \
-          --title "$GITHUB_REF_NAME" \
-          --generate-notes \
-          docker-compose.prod.yml .env.prod.example scripts/backup.sh scripts/smoke_test.sh
-
-  deploy:
-    name: Deploy to server (optional)
-    # Включается переменной репозитория DEPLOY_ENABLED=true.
-    # Для подтверждения вручную создайте GitHub Environment "production"
-    # с обязательными проверяющими.
-    if: vars.DEPLOY_ENABLED == 'true'
-    needs: images
-    runs-on: ubuntu-latest
-    environment: production
-    steps:
-    - uses: actions/checkout@v4
-
-    - name: Prepare SSH
-      run: |
-        install -m 700 -d ~/.ssh
-        echo "${{ secrets.DEPLOY_SSH_KEY }}" > ~/.ssh/id_deploy
-        chmod 600 ~/.ssh/id_deploy
-        echo "${{ secrets.DEPLOY_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
-
-    - name: Copy compose file
-      run: |
-        scp -i ~/.ssh/id_deploy docker-compose.prod.yml \
-          "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}:${{ secrets.DEPLOY_PATH }}/"
-
-    - name: Pull images and restart
-      run: |
-        VERSION="${GITHUB_REF_NAME#v}"
-        PREFIX="ghcr.io/${GITHUB_REPOSITORY,,}"
-        ssh -i ~/.ssh/id_deploy "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" bash -s <<EOF
-        set -e
-        cd "${{ secrets.DEPLOY_PATH }}"
-        export BACKEND_IMAGE="$PREFIX-backend:$VERSION" WEB_IMAGE="$PREFIX-web:$VERSION"
-        docker compose --env-file .env.prod -f docker-compose.prod.yml pull
-        docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --remove-orphans
-        docker compose --env-file .env.prod -f docker-compose.prod.yml exec -T backend \
-          python -c "import urllib.request; print('health', urllib.request.urlopen('http://localhost:8000/health').status)"
-        EOF
+  - type: web
+    name: 3dprint-web
+    runtime: static
+    branch: develop
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+    routes:
+      # Порядок важен: сначала прокси в API, затем запасной маршрут SPA
+      - type: rewrite
+        source: /api/*
+        destination: https://3dprint-api.onrender.com/api/*
+      - type: rewrite
+        source: /admin/*
+        destination: https://3dprint-api.onrender.com/admin/*
+      - type: rewrite
+        source: /static/*
+        destination: https://3dprint-api.onrender.com/static/*
+      - type: rewrite
+        source: /health
+        destination: https://3dprint-api.onrender.com/health
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
