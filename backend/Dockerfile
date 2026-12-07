@@ -32,6 +32,8 @@ COPY . .
 
 # Каталоги для статики и загруженных моделей (в релизе это тома)
 RUN mkdir -p /app/staticfiles /app/media_private \
+    && sed -i 's/\r$//' /app/docker/entrypoint.sh \
+    && chmod +x /app/docker/entrypoint.sh \
     && chown -R appuser:appuser /app
 
 USER appuser

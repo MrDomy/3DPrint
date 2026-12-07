@@ -20,7 +20,7 @@ from .contracts import (
 
 
 MAX_FILE_SIZE = 50 * 1024 * 1024
-MAX_3MF_UNCOMPRESSED_SIZE = 256 * 1024 * 1024
+MAX_3MF_UNCOMPRESSED_SIZE = 500 * 1024 * 1024
 MAX_3MF_ENTRIES = 2000
 MAX_3MF_RATIO = 100
 MAX_THICKNESS_SAMPLES = 2048
@@ -154,11 +154,15 @@ def _validate_3mf_archive(content: bytes) -> ValidationFinding | None:
                         "error",
                         "Подозрительная степень сжатия в архиве 3MF.",
                     )
-            if expanded_size > MAX_3MF_UNCOMPRESSED_SIZE:
+            max_unpacked = int(
+                getattr(settings, "MAX_3MF_UNPACKED_BYTES", MAX_3MF_UNCOMPRESSED_SIZE)
+            )
+            if expanded_size > max_unpacked:
+                max_mib = max(1, round(max_unpacked / (1024 * 1024)))
                 return _finding(
                     "E-02",
                     "error",
-                    "Объём распакованных данных 3MF превышает 256 МиБ.",
+                    f"Объём распакованных данных 3MF превышает {max_mib} МиБ.",
                 )
             if (
                 expanded_size > 1024 * 1024
@@ -816,7 +820,6 @@ def _fits_printer(printer_dims, bbox) -> bool:
 
 def validate(order, mv):
     """Валидация модели заказа с использованием catalog.services и сохранением ValidationResultRecord."""
-    from catalog import dto as catalog_dto
     from catalog import services as catalog_services
     from models_app.models import PrintModel, ValidationResultRecord
 
@@ -848,11 +851,13 @@ def validate(order, mv):
         )
 
     fits_tech = True
+    all_printers = []
     tech_printers = []
     if tech:
+        all_printers = catalog_services.get_printer_specs(include_inactive=True)
         tech_printers = [
             p
-            for p in catalog_services.get_printer_specs(include_inactive=True)
+            for p in all_printers
             if p.technology_id == str(tech.pk)
         ]
         if tech_printers and not any(_fits_printer(p.dims_mm, bbox) for p in tech_printers):
@@ -882,32 +887,21 @@ def validate(order, mv):
             issues.append({"code": ci.code, "message": ci.message})
 
     if tech and material and fits_tech and not compat_errors:
-        mat_spec = catalog_services.get_material_spec(material.pk)
-        req_spec = None
-        if tech.code == "DMLS":
-            req_spec = catalog_dto.SPEC_METAL
-        elif mat_spec.required_specialization != catalog_dto.SPEC_NONE:
-            req_spec = mat_spec.required_specialization
-        else:
-            non_large = [
-                p
-                for p in tech_printers
-                if p.specialization != catalog_dto.SPEC_LARGE_FORMAT
-            ]
-            if non_large and not any(_fits_printer(p.dims_mm, bbox) for p in non_large):
-                req_spec = catalog_dto.SPEC_LARGE_FORMAT
+        from scheduling import engine as scheduling_engine
 
-        eligible = [
-            p
-            for p in tech_printers
-            if p.status == catalog_dto.PRINTER_ACTIVE
-            and mat_spec.id in p.material_ids
-            and (order.color is None or str(order.color.pk) in mat_spec.color_ids)
-            and _fits_printer(p.dims_mm, bbox)
-            and (not req_spec or p.specialization == req_spec)
-            and (p.specialization == catalog_dto.SPEC_NONE or p.is_main_workshop)
-        ]
-        if not eligible:
+        mat_spec = catalog_services.get_material_spec(material.pk)
+        req = scheduling_engine.OrderRequirements(
+            technology_id=str(tech.pk),
+            material=mat_spec,
+            color_id=str(order.color.pk) if order.color else None,
+            dims_mm=tuple(float(x or 0) for x in bbox),
+            print_hours=0.0,
+        )
+        req_spec = scheduling_engine.required_specialization(req, all_printers)
+        if not any(
+            not scheduling_engine.evaluate_printer(p, req, req_spec)
+            for p in all_printers
+        ):
             issues.append(
                 {
                     "code": "E-06",

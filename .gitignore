@@ -1,7 +1,11 @@
 .env
+.env.*
+!.env.example
+!.env.prod.example
 node_modules/
 .vscode
 settings.json
+backend/media_private/
 .flake8
 
 # Byte-compiled / optimized / DLL files

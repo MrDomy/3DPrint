@@ -1,6 +1,7 @@
 import io
 import uuid
 
+from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Prefetch, Q
@@ -184,7 +185,24 @@ class ModelDownload(APIView):
         mv = adapters.get_model_version(o, v)
         if not mv:
             raise Http404
-        return FileResponse(io.BytesIO(adapters.read_model_bytes(mv)), as_attachment=True, filename=mv.file_name)
+        file_field = getattr(mv, 'file', None)
+        if file_field and hasattr(file_field, 'open'):
+            try:
+                stream = file_field.open('rb')
+            except (OSError, ValueError, BotoCoreError, ClientError):
+                raise Http404
+            resp = FileResponse(stream, as_attachment=True, filename=mv.file_name)
+        else:
+            try:
+                raw = adapters.read_model_bytes(mv)
+            except (OSError, ValueError, BotoCoreError, ClientError):
+                raise Http404
+            resp = FileResponse(io.BytesIO(raw), as_attachment=True, filename=mv.file_name)
+        resp['X-Content-Type-Options'] = 'nosniff'
+        resp['Cache-Control'] = 'private, no-store'
+        if getattr(mv, 'size_bytes', None):
+            resp['Content-Length'] = str(mv.size_bytes)
+        return resp
 
 
 class OrderQuote(APIView):

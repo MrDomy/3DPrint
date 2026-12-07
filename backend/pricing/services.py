@@ -36,6 +36,11 @@ def current_quote(order):
     return Quote.objects.filter(order=order, is_current=True).first()
 
 
+def invalidate(order):
+    """Сбросить текущую смету заказа (например, при изменении параметров до расчёта)."""
+    Quote.objects.filter(order=order, is_current=True).update(is_current=False)
+
+
 def _parse_decimal(val) -> Decimal:
     try:
         d = Decimal(str(val))

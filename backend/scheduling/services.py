@@ -63,7 +63,14 @@ def _queues(now, exclude_order_pk=None):
             str(item.printer_id), {'hours': 0.0, 'last': None}
         )
         if item.planned_end > now:
-            entry['hours'] += item.planned_hours
+            if item.planned_start < now and item.planned_end > item.planned_start:
+                remaining_ratio = (
+                    (item.planned_end - now).total_seconds()
+                    / (item.planned_end - item.planned_start).total_seconds()
+                )
+                entry['hours'] += item.planned_hours * max(0.0, min(1.0, remaining_ratio))
+            else:
+                entry['hours'] += item.planned_hours
         if item.material_id is not None:
             entry['last'] = str(item.material_id)
     return {
@@ -183,6 +190,7 @@ def assign(*, order, printer, print_hours, actor_reason='',
     прежнего назначения этого же заказа, которое снимается.
     """
     now = now or timezone.now()
+    Printer.objects.select_for_update().filter(pk=printer.pk).first()
     params = catalog_services.get_tariff_params()
     queue = _queues(now, order.pk).get(str(printer.pk), PrinterQueue())
     hours = float(print_hours or 0.0)
