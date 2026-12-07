@@ -56,18 +56,24 @@ export default function Layout() {
   const { user, logout } = useAuth()
   const { theme, toggle } = useTheme()
   const nav = useNavigate()
+  const { pathname } = useLocation()
   const manager = user?.role === 'MANAGER' || user?.role === 'ADMIN'
   return (
     <div className="min-h-screen">
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/90 backdrop-blur dark:border-slate-800 dark:bg-slate-900/90">
         <div className="mx-auto flex max-w-7xl items-center gap-4 px-6 py-3">
           <Link to="/" className="text-lg font-bold text-indigo-600 dark:text-indigo-400">3DPrint</Link>
-          <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
-            Временный клиентский UI
-          </span>
+          {!manager && (
+            <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+              Временный клиентский UI
+            </span>
+          )}
           <nav className="flex gap-1">
             {manager ? (
-              <NavLink to="/manager" end className={link}>АРМ менеджера</NavLink>
+              <>
+                <NavLink to="/manager" className={() => link({ isActive: pathname === '/manager' || pathname.startsWith('/manager/orders') })}>Очередь заказов</NavLink>
+                <NavLink to="/manager/load" className={link}>Загрузка оборудования</NavLink>
+              </>
             ) : (
               <>
                 <NavLink to="/orders/new" className={link}>Новый заказ</NavLink>

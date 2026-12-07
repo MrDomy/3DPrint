@@ -9,13 +9,14 @@ import NewOrder from './pages/NewOrder'
 import MyOrders from './pages/MyOrders'
 import OrderDetail from './pages/OrderDetail'
 import Notifications from './pages/Notifications'
-import ManagerPlaceholder from './pages/manager/ManagerPlaceholder'
+import ManagerQueue from './pages/manager/ManagerQueue'
+import ManagerOrder from './pages/manager/ManagerOrders'
+import ManagerLoad from './pages/manager/ManagerLoad'
 import type { Role } from './api/types'
 
 /**
- * ВРЕМЕННЫЙ ФРОНТЕНД КЛИЕНТСКОГО ПОРТАЛА (А. Г. Видерман).
- * Экраны входа/регистрации работают через временный адаптер `/api/auth/*`
- * до слияния модуля `users`. АРМ менеджера заменён заглушкой (зона ответственности А. Д. Колотухина).
+ * Клиентский портал (А. Г. Видерман) и АРМ менеджера (А. Д. Колотухин) в одном SPA:
+ * маршруты /orders/* доступны клиентам, /manager/* — менеджерам и администраторам.
  */
 function Guard({ roles, children }: { roles?: Role[]; children: JSX.Element }) {
   const { user, loading } = useAuth()
@@ -48,7 +49,9 @@ export default function App() {
         <Route path="/orders/new" element={<Guard roles={CLIENT}><NewOrder /></Guard>} />
         <Route path="/orders/:id" element={<Guard roles={CLIENT}><OrderDetail /></Guard>} />
         <Route path="/notifications" element={<Notifications />} />
-        <Route path="/manager" element={<Guard roles={STAFF}><ManagerPlaceholder /></Guard>} />
+        <Route path="/manager" element={<Guard roles={STAFF}><ManagerQueue /></Guard>} />
+        <Route path="/manager/orders/:id" element={<Guard roles={STAFF}><ManagerOrder /></Guard>} />
+        <Route path="/manager/load" element={<Guard roles={STAFF}><ManagerLoad /></Guard>} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
