@@ -103,16 +103,16 @@ services:
       # Порядок важен: сначала прокси в API, затем запасной маршрут SPA
       - type: rewrite
         source: /api/*
-        destination: https://3dprint-api.onrender.com/api/*
+        destination: https://3dprint-api.onrender.com-gy2h/api/*
       - type: rewrite
         source: /admin/*
-        destination: https://3dprint-api.onrender.com/admin/*
+        destination: https://3dprint-api.onrender.com-gy2h/admin/*
       - type: rewrite
         source: /static/*
-        destination: https://3dprint-api.onrender.com/static/*
+        destination: https://3dprint-api.onrender.com-gy2h/static/*
       - type: rewrite
         source: /health
-        destination: https://3dprint-api.onrender.com/health
+        destination: https://3dprint-api.onrender.com-gy2h/health
       - type: rewrite
         source: /*
         destination: /index.html
