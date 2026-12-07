@@ -115,6 +115,9 @@ jobs:
     steps:
     - uses: actions/checkout@v4
 
+    - name: Create .env.prod for validation
+      run: cp .env.prod.example .env.prod
+
     - name: Validate production compose file
       env:
         MINIO_IMAGE: example/minio:ci
