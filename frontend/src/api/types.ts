@@ -43,7 +43,14 @@ export interface Order {
   model: ModelInfo | null; quote: Quote | null; validation: Validation | null; ready: boolean
   assignment: Assignment | null; events: OrderEvent[]; available_transitions: TransitionOpt[]; can_edit: boolean
 }
-export interface OrderList { count: number; page: number; page_size: number; results: Order[] }
+/** Краткая форма заказа в списках (GET /orders). */
+export interface OrderSummary {
+  id: string; number: string; status: string; status_label: string; priority: number; quantity: number
+  material: Ref | null; technology: { id: string; code: string } | null
+  total: number | null; created_at: string; updated_at: string
+  client: { id: string; full_name: string; email: string; role: string }
+}
+export interface OrderList { count: number; page: number; page_size: number; results: OrderSummary[] }
 export interface Message {
   id: string; text: string; created_at: string; model_version: number | null
   author: { id: string; full_name: string; role: string }
@@ -51,13 +58,33 @@ export interface Message {
 export interface NotificationItem {
   id: string; order_id: string | null; order_number: string | null; text: string; is_read: boolean; created_at: string
 }
-export interface Printer { printer_id: string; printer: string; workshop?: string; score?: number; t_free_h?: number; planned_start?: string; planned_end?: string }
+/** Принтер из рекомендации распределения (GET /orders/{id}/recommendation). */
+export interface RecommendedPrinter {
+  printer_id: string; printer: string; workshop_id: string; workshop: string
+  specialization: string; score: number; queue_hours: number
+  planned_start: string; planned_end: string; reserve: boolean
+}
+export interface ExcludedPrinter { printer_id: string; printer: string; reasons: string[] }
 export interface Recommendation {
-  top: Printer[]; others: Printer[]; excluded: { printer_id: string; printer: string; reason: string }[]
+  top: RecommendedPrinter[]; others: RecommendedPrinter[]
+  required_specialization: string; error_code: string | null; excluded: ExcludedPrinter[]
 }
+
+/** Плановая загрузка (GET /load/). */
+export interface PrinterLoad {
+  printer_id: string; printer_name: string; workshop_id: string; workshop_name: string
+  planned_hours: number; load_percent: number; idle_hours: number
+}
+export interface WorkshopLoad { workshop_id: string; workshop_name: string; load_percent: number }
 export interface LoadData {
-  horizon_hours: number
-  printers: { printer_id: string; printer: string; workshop: string; technology: string; status: string
-    planned_hours: number; idle_hours: number; load_percent: number; jobs: { number: string; hours: number }[] }[]
-  workshops: { workshop_id: string; workshop: string; load_percent: number }[]
+  horizon_days: number; capacity_hours: number; printers: PrinterLoad[]; workshops: WorkshopLoad[]
 }
+
+/** Оборудование (GET /printers/, /workshops/). */
+export interface PrinterInfo {
+  id: string; name: string; workshop: string; workshop_name: string
+  technology: string; technology_code: string
+  max_x: number; max_y: number; max_z: number
+  specialization: string; status: string; materials: string[]
+}
+export interface WorkshopInfo { id: string; name: string; address: string; is_main: boolean; is_active: boolean }
