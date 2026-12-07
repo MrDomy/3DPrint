@@ -27,19 +27,23 @@ if not SECRET_KEY and not DEBUG:
     raise ValueError("The SECRET_KEY environment variable is not set!")
 
 
-ALLOWED_HOSTS = os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1,backend').split(',')
-CSRF_TRUSTED_ORIGINS = os.getenv(
-    'CSRF_TRUSTED_ORIGINS',
-    'http://localhost:5173,http://127.0.0.1:5173,http://localhost,http://127.0.0.1',
-).split(',')
-CORS_ALLOWED_ORIGINS = [
-    origin.strip()
-    for origin in os.getenv(
+def _split_csv(value: str) -> list[str]:
+    return [item.strip() for item in value.split(',') if item.strip()]
+
+
+ALLOWED_HOSTS = _split_csv(os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1,backend'))
+CSRF_TRUSTED_ORIGINS = _split_csv(
+    os.getenv(
+        'CSRF_TRUSTED_ORIGINS',
+        'http://localhost:5173,http://127.0.0.1:5173,http://localhost,http://127.0.0.1',
+    )
+)
+CORS_ALLOWED_ORIGINS = _split_csv(
+    os.getenv(
         'CORS_ALLOWED_ORIGINS',
         'http://localhost:5173,http://127.0.0.1:5173,http://localhost,http://127.0.0.1',
-    ).split(',')
-    if origin.strip()
-]
+    )
+)
 CORS_ALLOW_CREDENTIALS = True
 
 
@@ -50,8 +54,13 @@ EMAIL_BACKEND = os.getenv(
 )
 EMAIL_HOST = os.getenv('EMAIL_HOST', 'mailpit')
 EMAIL_PORT = int(os.getenv('EMAIL_PORT', 1025))
-EMAIL_USE_TLS = False
+EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'False').lower() in ('1', 'true', 'yes')
+EMAIL_USE_SSL = os.getenv('EMAIL_USE_SSL', 'False').lower() in ('1', 'true', 'yes')
+EMAIL_TIMEOUT = int(os.getenv('EMAIL_TIMEOUT', 10))
 DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'noreply@3dprint.local')
+FRONTEND_URL = os.getenv('FRONTEND_URL', 'http://localhost:5173').strip().rstrip('/')
 
 AUTH_USER_MODEL = 'users.User'
 
@@ -202,7 +211,7 @@ if not DEBUG:
 AXES_FAILURE_LIMIT = 5
 AXES_COOLOFF_TIME = timedelta(minutes=15)
 AXES_LOCKOUT_PARAMETERS = [['username', 'ip_address']]
-AXES_IPWARE_META_PRECEDENCE_ORDER = ['HTTP_X_FORWARDED_FOR', 'REMOTE_ADDR']
+AXES_IPWARE_META_PRECEDENCE_ORDER = ['HTTP_X_REAL_IP', 'HTTP_X_FORWARDED_FOR', 'REMOTE_ADDR']
 AXES_RESET_ON_SUCCESS = True
 
 REST_FRAMEWORK = {

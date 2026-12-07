@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import type { Order } from '../../api/types'
 import { ErrorBox, Field } from '../ui'
 import {
@@ -28,6 +28,12 @@ export default function ActionsPanel({ order, role, busy, onAct }: Props) {
   const [amount, setAmount] = useState('')
   const [adjReason, setAdjReason] = useState('')
   const [adjError, setAdjError] = useState('')
+
+  useEffect(() => {
+    setPending(null)
+    setReason('')
+    setFormError('')
+  }, [order.id, order.status])
 
   function choose(a: ManagerAction) {
     setPending(a)

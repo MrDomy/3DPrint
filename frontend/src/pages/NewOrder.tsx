@@ -57,7 +57,13 @@ export default function NewOrder() {
   const [previewColor, setPreviewColor] = useState<ColorItem | null>(null)
   const orderRef = useRef<Order | null>(null)
   const patchQueueRef = useRef<Promise<Order | null>>(Promise.resolve(null))
+  const mountedRef = useRef(true)
   orderRef.current = o
+
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
 
   useEffect(() => { loadCatalog().then(setCat).catch(e => setError(errMsg(e))) }, [])
   useEffect(() => {
@@ -71,10 +77,13 @@ export default function NewOrder() {
 
   async function waitReady(id: string) {
     for (let i = 0; i < 40; i++) {
+      if (!mountedRef.current) return
       const r = await api<Order>(`/orders/${id}`)
+      if (!mountedRef.current) return
       if (r.ready) { orderRef.current = r; setO(r); return }
       await new Promise(res => setTimeout(res, 1000))
     }
+    if (!mountedRef.current) return
     throw new Error('Проверка модели занимает слишком много времени. Обновите страницу.')
   }
 

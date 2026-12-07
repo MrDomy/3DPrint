@@ -343,6 +343,8 @@ def process_order(order_id):
                 quote = pricing_services.calculate(order, mv, needs_support=vr.needs_support)
             except (pricing_services.QuoteError, DomainError):
                 quote = None
+                if order.status == S.DRAFT:
+                    pricing_services.invalidate(order)
             if order.status == S.NEW:
                 if vr.verdict != 'ERROR' and quote:
                     transition(order, S.CHECKED, role=SYSTEM)
@@ -546,6 +548,8 @@ def set_priority(order, user, priority):
     if get_role(user) not in (MANAGER, ADMIN):
         raise err('Недостаточно прав.', 'forbidden', 403)
     _lock_order(order)
+    if order.status in FINAL:
+        raise err('Нельзя менять приоритет завершённого заказа.', 'bad_status', 409)
     try:
         p = int(priority)
     except (TypeError, ValueError):
