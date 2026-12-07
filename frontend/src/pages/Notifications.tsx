@@ -50,7 +50,10 @@ export default function Notifications() {
   }
 
   const isClient = user?.role === 'CLIENT'
-  const href = (n: NotificationItem) => (isClient && n.order_id ? `/orders/${n.order_id}` : '/manager')
+  const href = (n: NotificationItem) => {
+    if (!n.order_id) return isClient ? '/orders' : '/manager'
+    return isClient ? `/orders/${n.order_id}` : `/manager/orders/${n.order_id}`
+  }
   const unreadCount = items ? items.filter(x => !x.is_read).length : 0
 
   async function openOrder(n: NotificationItem) {
