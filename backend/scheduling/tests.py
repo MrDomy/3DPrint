@@ -68,7 +68,7 @@ def test_recommend_returns_orders_contract(client_user):
     assert {'printer_id', 'printer', 'workshop', 'score', 'queue_hours',
             'planned_start', 'planned_end'} <= set(first)
     assert first['planned_start'] == NOW
-    assert result['top'][2]['reserve'] is True
+    assert result['top'][2]['reserve'] is True        # FDM-XL — резерв
 
 
 def test_recommend_large_model_needs_large_format(client_user):
@@ -100,7 +100,7 @@ def test_assign_and_current_assignment(client_user):
     assert current.pk == assignment.pk
     assert current.printer.workshop.name == 'Основной цех'
     assert current.planned_start == NOW
-    assert current.planned_end == NOW + timedelta(hours=6)
+    assert current.planned_end == NOW + timedelta(hours=6)  # 5 рабочих часов = 6 календарных
     assert current.material_id == order.material_id
     assert order.assignments.filter(is_current=True).count() == 1
 
@@ -192,17 +192,34 @@ def test_load_reflects_assignment(client_user):
     assert by_name['FDM-02'].load_percent == 0.0
 
 
+def test_finished_orders_do_not_occupy_printers(client_user):
+    done = make_order(client_user)
+    services.assign(order=done, printer=printer('FDM-01'), print_hours=14,
+                    now=NOW)
+    by_name = {p.printer_name: p for p in services.get_load(now=NOW)['printers']}
+    assert by_name['FDM-01'].planned_hours == 14.0
+
+    Order.objects.filter(pk=done.pk).update(status='POST_PROCESSING')
+    load = services.get_load(now=NOW)
+    assert all(p.planned_hours == 0.0 for p in load['printers'])
+    probe = make_order(client_user)
+    assert services.queue_wait_hours(
+        technology=probe.technology, material=probe.material,
+        color=probe.color, bbox=SMALL, now=NOW,
+    ) == 0.0
+
+
 def test_load_endpoint_permissions(client_user):
     manager = User.objects.create_user(
         email='m@test.com', password='x', role='MANAGER'
     )
     denied = APIClient()
     denied.force_authenticate(client_user)
-    assert denied.get('/api/load/').status_code == 403
+    assert denied.get('/api/load').status_code == 403
 
     allowed = APIClient()
     allowed.force_authenticate(manager)
-    response = allowed.get('/api/load/')
+    response = allowed.get('/api/load')
     assert response.status_code == 200
     data = response.json()
     assert data['horizon_days'] == 7
