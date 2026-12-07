@@ -25,6 +25,11 @@ from .models import Assignment
 
 TOP_SIZE = 3
 
+# Заказы, занимающие принтер: после «Печати» принтер свободен, а отменённые и
+# выполненные заказы очередь не создают. Тот же набор использует выгрузка
+# загрузки для интеграции (integrations.services).
+ACTIVE_ORDER_STATUSES = ('PAID', 'DISTRIBUTED', 'PRINTING')
+
 
 class AssignmentError(Exception):
     """Назначение невозможно. ``code`` — машинно-читаемая причина."""
@@ -48,7 +53,9 @@ def _requirements(*, technology, material, color, bbox, print_hours):
 def _queues(now, exclude_order_pk=None):
     """Плановые очереди принтеров по текущим назначениям."""
     state = {}
-    assignments = Assignment.objects.filter(is_current=True)
+    assignments = Assignment.objects.filter(
+        is_current=True, order__status__in=ACTIVE_ORDER_STATUSES
+    )
     if exclude_order_pk is not None:
         assignments = assignments.exclude(order_id=exclude_order_pk)
     for item in assignments.order_by('planned_end'):
@@ -226,8 +233,8 @@ def get_load(*, now=None):
             end=a.planned_end, hours=a.planned_hours,
         )
         for a in Assignment.objects.filter(
-            is_current=True, planned_end__gt=now,
-            planned_start__lt=horizon_end,
+            is_current=True, order__status__in=ACTIVE_ORDER_STATUSES,
+            planned_end__gt=now, planned_start__lt=horizon_end,
         )
     ]
     printer_loads, workshop_loads, capacity = engine.compute_load(
