@@ -1,0 +1,122 @@
+# Релизная среда (test / prod). Запуск:
+#   docker compose --env-file .env.prod -f docker-compose.prod.yml up -d
+# Секреты берутся из .env.prod; значения без запасных вариантов (:?) обязательны.
+# Production-режим включает config/settings.py (DEBUG=False, защищённые cookie, Argon2, axes).
+name: 3dprint
+
+x-backend: &backend
+  image: ${BACKEND_IMAGE:-3dprint_backend:release}
+  build:
+    context: ./backend
+    target: prod
+  env_file: .env.prod
+  environment:
+    POSTGRES_HOST: db
+    REDIS_HOST: redis
+  restart: unless-stopped
+  logging: &logging
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    logging: *logging
+
+  # Объектное хранилище (S3-совместимое). Пока файлы моделей хранятся на томе
+  # media_data, сервис включается профилем: --profile storage
+  minio:
+    profiles: ["storage"]
+    image: ${MINIO_IMAGE:?set MINIO_IMAGE (pinned pgsty/silo tag)}
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD}
+    volumes:
+      - minio_data:/data
+    restart: unless-stopped
+    logging: *logging
+
+  backend:
+    <<: *backend
+    command: ["sh", "/app/docker/entrypoint.sh"]
+    volumes:
+      - static_data:/app/staticfiles
+      - media_data:/app/media_private
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 60s
+
+  worker:
+    <<: *backend
+    command: ["python", "manage.py", "rqworker", "default"]
+    volumes:
+      - media_data:/app/media_private
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  web:
+    image: ${WEB_IMAGE:-3dprint_web:release}
+    build:
+      context: ./frontend
+      target: prod
+    environment:
+      NGINX_MODE: ${NGINX_MODE:-http}
+      SERVER_NAME: ${SERVER_NAME:?set SERVER_NAME}
+      BACKEND_HOST: backend
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - static_data:/srv/static:ro
+      - certbot_www:/var/www/certbot
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  postgres_data:
+  redis_data:
+  minio_data:
+  static_data:
+  media_data:
+  certbot_www:

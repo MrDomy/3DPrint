@@ -3,7 +3,7 @@ import boto3
 from botocore.exceptions import ClientError, EndpointConnectionError
 
 def create_bucket():
-    s3_endpoint = os.getenv("MINIO_ENDPOINT", "http://localhost:9000")
+    s3_endpoint = os.getenv("AWS_S3_ENDPOINT_URL") or os.getenv("MINIO_ENDPOINT") or "http://minio:9000"
     access_key = os.getenv("MINIO_ROOT_USER", "minioadmin")
     secret_key = os.getenv("MINIO_ROOT_PASSWORD", "minioadmin")
     bucket_name = os.getenv("MINIO_BUCKET_NAME", "3dprint-models")
