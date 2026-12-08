@@ -196,10 +196,12 @@ PASSWORD_HASHERS = [
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = 'None'
 SESSION_COOKIE_AGE = 7 * 24 * 60 * 60
-SESSION_COOKIE_SECURE = os.getenv(
-    'SESSION_COOKIE_SECURE',
-    'False' if DEBUG else 'True',
-).lower() in {'1', 'true', 'yes'}
+# SESSION_COOKIE_SECURE = os.getenv(
+#     'SESSION_COOKIE_SECURE',
+#     'False' if DEBUG else 'True',
+# ).lower() in {'1', 'true', 'yes'}
+SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+SESSION_COOKIE_SECURE = True
 CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
 CSRF_COOKIE_SAMESITE = 'None'
 
