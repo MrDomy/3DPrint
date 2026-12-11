@@ -1,7 +1,7 @@
 """Чистые формулы цены и сроков (спецификация, раздел 6.3). Без зависимостей от Django."""
 import math
 from dataclasses import dataclass
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal, ROUND_CEILING
 
 C_MIN_DEFAULT = 300
 PRINTER_HOURS_PER_DAY = 20
@@ -22,15 +22,12 @@ class QuoteResult:
     cost_post: float
     cost_delivery: float
     adjustment: float
+    base_total: Decimal
     total: int
     days_print: int
     days_post: int
     days_delivery: int
     estimated_days: int
-
-
-def round_half_up(x: float) -> int:
-    return int(Decimal(repr(round(x, 9))).quantize(Decimal(1), rounding=ROUND_HALF_UP))
 
 
 def compute_quote(
@@ -50,11 +47,14 @@ def compute_quote(
     c_mach = t * _f(hourly_rate)
     c_base = (c_mat + c_mach + _f(setup_cost)) * _f(price_factor)
     c_post = N * sum(_f(p) for p in post_prices)
-    total = round_half_up(max(_f(c_min), c_base + c_post) + _f(delivery_price) + _f(adjustment))
+    raw_base = max(_f(c_min), c_base + c_post) + _f(delivery_price)
+    # Храним базу с точностью поля Quote.base_total для последующих корректировок.
+    base_total = Decimal(str(round(raw_base, 9))).quantize(Decimal('0.0001'), rounding=ROUND_CEILING)
+    total = math.ceil(base_total + Decimal(str(adjustment)))
     d_print = math.ceil(round((_f(queue_wait_h) + t) / printer_hours_per_day, 9))
     d_post = math.ceil(round((N * sum(_f(h) for h in post_hours)) / post_hours_per_day, 9))
     d_del = int(delivery_days)
     return QuoteResult(
         m, t, c_mat, c_mach, c_base, c_post, _f(delivery_price), _f(adjustment),
-        total, d_print, d_post, d_del, d_print + d_post + d_del,
+        base_total, total, d_print, d_post, d_del, d_print + d_post + d_del,
     )

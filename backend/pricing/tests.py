@@ -12,6 +12,7 @@ from catalog.models import (
 )
 from orders.exceptions import DomainError
 from orders.models import Order
+from orders.serializers import quote_dto
 from pricing import services as pricing_services
 from pricing.formulas import compute_quote
 from pricing.models import Quote
@@ -184,7 +185,45 @@ def test_adjustment_no_rounding_drift(catalog_data, client_user):
     )
     q0 = pricing_services.calculate(order, mv)
     assert int(q0.total) == 300
-    q1 = pricing_services.apply_adjustment(order, Decimal('0.50'))
+    q1 = pricing_services.apply_adjustment(order, Decimal('0.01'))
     assert int(q1.total) == 301
     q2 = pricing_services.apply_adjustment(order, Decimal('0'))
     assert int(q2.total) == 300
+
+
+def test_small_metal_quote_rounds_up_only_after_adding_costs(catalog_data, client_user):
+    order, mv = _make_order_for_pricing(
+        client_user, tech='DMLS', material='Нержавеющая сталь 316L', quality='Стандартное',
+        color='металлик', volume=0.0041,
+    )
+    quote = pricing_services.calculate(order, mv, queue_wait_h=0)
+    assert quote.base_total == Decimal('3003.3456')
+    assert quote.total == 3004
+    discounted = pricing_services.apply_adjustment(order, '-0.35')
+    assert discounted.total == 3003
+    assert pricing_services.apply_adjustment(order, '0').total == 3004
+
+
+def test_breakdown_reconciles_after_tariff_change_and_for_archive(catalog_data, client_user):
+    order, mv = _make_order_for_pricing(
+        client_user, tech='FDM', material='PLA', quality='Высокое', color='белый', volume=1,
+    )
+    q = pricing_services.calculate(order, mv, queue_wait_h=0)
+    Technology.objects.filter(pk=order.technology_id).update(setup_cost=999)
+    adjusted = pricing_services.apply_adjustment(order, '-1.23')
+    for quote in (q, adjusted):
+        dto = quote_dto(quote)
+        tariff = dto['tariff_details']
+        assert tariff['setup'] == 150
+        assert tariff['quality_factor'] == 1.2
+        assert tariff['minimum_surcharge'] > 0
+        parts = [dto[k] for k in ('cost_material', 'cost_machine', 'cost_post', 'cost_delivery', 'adjustment', 'rounding')]
+        parts.extend(tariff[k] for k in ('setup', 'quality_cost', 'minimum_surcharge'))
+        assert sum(Decimal(str(amount)) for amount in parts) == dto['total']
+    adjusted.tariff_details = None
+    for base in (adjusted.base_total, None):
+        adjusted.base_total = base
+        dto = quote_dto(adjusted)
+        assert dto['legacy_tariff_cost'] > 0
+        parts = ('cost_material', 'cost_machine', 'cost_post', 'cost_delivery', 'adjustment', 'legacy_tariff_cost', 'rounding')
+        assert sum(Decimal(str(dto[k])) for k in parts) == dto['total']

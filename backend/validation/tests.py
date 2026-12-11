@@ -313,7 +313,7 @@ class ValidationTests(APITestCase):
         self.assertEqual(p05.verdict, "ERROR")
         self.assertIn("E-06", {f.code for f in p05.findings})
 
-        # P-06: thin walls + overhang + open mesh -> WARNING with W-01, W-02, W-03 and support quote 433 RUB / 1 day
+        # P-06: thin walls + overhang + open mesh -> WARNING with W-01, W-02, W-03
         thin_tilted = box_mesh((0.5, 40.0, 40.0))
         thin_tilted.apply_transform(
             trimesh.transformations.rotation_matrix(np.deg2rad(30), (0, 1, 0))
@@ -336,5 +336,5 @@ class ValidationTests(APITestCase):
             quantity=1,
             needs_support=True,
         )
-        self.assertEqual(p06_price, 433)
+        self.assertEqual(p06_price, 434)  # 433.038 ₽ before rounding up
         self.assertEqual(p06_days, 1)

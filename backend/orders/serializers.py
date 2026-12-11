@@ -1,4 +1,6 @@
 """Сериализация объектов заказа в JSON для REST API (чистые функции без ModelSerializer)."""
+from decimal import Decimal
+
 from . import adapters
 from .models import Status
 from .permissions import CLIENT, MANAGER, get_role
@@ -52,6 +54,15 @@ def model_dto(mv):
 def quote_dto(q):
     if not q:
         return None
+    components = [q.cost_material, q.cost_machine, q.cost_post, q.cost_delivery, q.adjustment]
+    subtotal = sum(Decimal(str(amount)) for amount in components)
+    legacy_tariff_cost = None
+    if q.tariff_details is None:
+        base = q.base_total if q.base_total is not None else Decimal(q.total) - Decimal(str(q.adjustment))
+        legacy_tariff_cost = (base + Decimal(str(q.adjustment)) - subtotal).quantize(Decimal('0.01'))
+        subtotal += legacy_tariff_cost
+    else:
+        subtotal += sum(Decimal(str(q.tariff_details[key])) for key in ('setup', 'quality_cost', 'minimum_surcharge'))
     return {
         'id': _s(q.id),
         'total': int(q.total),
@@ -60,6 +71,9 @@ def quote_dto(q):
         'cost_post': float(q.cost_post),
         'cost_delivery': float(q.cost_delivery),
         'adjustment': float(q.adjustment),
+        'tariff_details': q.tariff_details,
+        'legacy_tariff_cost': float(legacy_tariff_cost) if legacy_tariff_cost is not None else None,
+        'rounding': float(Decimal(q.total) - subtotal),
         'print_hours': float(q.print_hours),
         'mass_g': float(q.mass_g),
         'estimated_days': q.estimated_days,

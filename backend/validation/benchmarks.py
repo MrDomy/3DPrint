@@ -93,9 +93,8 @@ def calculate_spec_quote(
     cost_post = quantity * post_cost_per_item
 
     delivery_cost, delivery_days = DELIVERY_METHODS[delivery]
-    total_rub = round(
-        max(MIN_MANUFACTURING_COST, cost_base + cost_post) + delivery_cost + adjustment
-    )
+    raw_total = max(MIN_MANUFACTURING_COST, cost_base + cost_post) + delivery_cost + adjustment
+    total_rub = math.ceil(round(raw_total, 9))
     print_days = math.ceil((queue_wait_hours + print_hours) / PRINTER_HOURS_PER_DAY)
     post_days = math.ceil((quantity * post_hours_per_item) / POST_PROCESSING_HOURS_PER_DAY) if post_processing else 0
     total_days = print_days + post_days + delivery_days

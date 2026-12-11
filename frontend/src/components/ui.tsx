@@ -50,8 +50,9 @@ export function StatusBadge({ status }: { status: string }) {
   return <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-medium ${cls}`}>{statusLabel(status)}</span>
 }
 
+const rubleFormat = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 2 })
 export const rub = (n: number | string | null | undefined) =>
-  n === null || n === undefined || n === '' ? '—' : new Intl.NumberFormat('ru-RU').format(Math.round(Number(n))) + ' ₽'
+  n === null || n === undefined || n === '' ? '—' : rubleFormat.format(Number(n)) + ' ₽'
 export const fmtDate = (s?: string | null) =>
   s ? new Date(s).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' }) : '—'
 export const fmtDay = (s?: string | null) => (s ? new Date(s).toLocaleDateString('ru-RU') : '—')

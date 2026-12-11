@@ -15,6 +15,8 @@ describe('ui helpers', () => {
   it('форматирует рубли из числа и строки DRF Decimal', () => {
     expect(rub(1748)).toContain('₽')
     expect(rub('350.00')).toContain('350')
+    expect(rub(1.28)).toBe('1,28 ₽')
+    expect(rub('-0.25')).toBe('-0,25 ₽')
     expect(rub(null)).toBe('—')
   })
   it('переводит события заказа на русский язык', () => {

@@ -11,7 +11,7 @@ from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.utils import timezone
-from django.utils.dateparse import parse_date
+from django.utils.dateparse import parse_date, parse_datetime
 
 from catalog import audit as catalog_audit
 from catalog import models as catalog_models
@@ -109,6 +109,20 @@ def _lock_order(order):
     order.refresh_from_db()
 
 
+def _quote_for_current_model(order):
+    quote = pricing_services.current_quote(order)
+    mv = adapters.current_model_version(order) if quote else None
+    if not mv:
+        return None
+    if quote.model_version_num is not None:
+        return quote if quote.model_version_num == mv.version else None
+    # Older quotes have no version number. A quote predating this file is stale.
+    created = getattr(mv, 'created_at', None)
+    if isinstance(created, str):
+        created = parse_datetime(created)
+    return quote if created and quote.created_at >= created else None
+
+
 def can_pass_guard(order, to) -> bool:
     to = S(to)
     frm = S(order.status)
@@ -118,7 +132,7 @@ def can_pass_guard(order, to) -> bool:
         return False
     if (frm, to) == (S.PRINTING, S.READY) and order.post_processings.exists():
         return False
-    if (frm, to) == (S.CHECKED, S.AWAITING_PAYMENT) and not pricing_services.current_quote(order):
+    if (frm, to) in ((S.MANUAL_REVIEW, S.CHECKED), (S.CHECKED, S.AWAITING_PAYMENT)) and not _quote_for_current_model(order):
         return False
     return True
 
@@ -130,8 +144,8 @@ def _guard(order, to):
         raise err('Постобработка не выбрана — переходите сразу в «Готов к выдаче».', 'guard', 409)
     if (order.status, to) == (S.PRINTING, S.READY) and order.post_processings.exists():
         raise err('Выбрана постобработка — сначала переведите заказ в «Постобработка».', 'guard', 409)
-    if (order.status, to) == (S.CHECKED, S.AWAITING_PAYMENT) and not pricing_services.current_quote(order):
-        raise err('Невозможно отправить заказ на оплату без расчёта стоимости.', 'no_quote', 409)
+    if (order.status, to) in ((S.MANUAL_REVIEW, S.CHECKED), (S.CHECKED, S.AWAITING_PAYMENT)) and not _quote_for_current_model(order):
+        raise err('Требуется расчёт стоимости для текущей версии модели.', 'no_quote', 409)
 
 
 NOTIFY_CLIENT = {
@@ -239,12 +253,17 @@ def update_draft(order, user, data, recalc=True):
 
     fields = {}
     if 'quantity' in data:
+        raw_qty = data['quantity']
         try:
-            qty = int(data['quantity'])
-        except (TypeError, ValueError):
+            qty = int(raw_qty)
+        except (TypeError, ValueError, OverflowError):
+            raise err('Количество должно быть целым числом.', 'validation')
+        if isinstance(raw_qty, bool) or (not isinstance(raw_qty, str) and qty != raw_qty):
             raise err('Количество должно быть целым числом.', 'validation')
         if qty < 1:
             raise err('Количество должно быть не меньше 1.', 'validation')
+        if qty > 2147483647:
+            raise err('Количество превышает допустимый предел.', 'validation')
         fields['quantity'] = qty
     if 'delivery_address' in data:
         fields['delivery_address'] = str(data['delivery_address'] or '').strip()[:255]
@@ -311,6 +330,7 @@ def attach_model(order, user, file_name, data):
         raise err('Загрузить модель можно только в черновике или при уточнении.', 'bad_status', 409)
     _check_access(order, user, CLIENT)
     mv = adapters.add_model_version(order, file_name, data)
+    pricing_services.invalidate(order)
     if order.status == S.CLARIFICATION:
         transition(order, S.NEW, user=user, reason=f'Загружена новая версия модели (v{mv.version})')
     enqueue_process(order.pk)
@@ -319,7 +339,7 @@ def attach_model(order, user, file_name, data):
 
 # ---------- Валидация и расчёт ----------
 @transaction.atomic
-def process_order(order_id):
+def process_order(order_id, *, manual=False):
     """Валидация + расчёт (+ автопереход NEW → CHECKED/MANUAL_REVIEW)."""
     order = (
         Order.objects.select_for_update(of=('self',))
@@ -332,6 +352,10 @@ def process_order(order_id):
     )
     if not order:
         return None
+    if order.status not in pricing_services.RECALCULABLE:
+        if manual:
+            raise err('В этом статусе смета зафиксирована.', 'quote_locked', 409)
+        return None
     mv = adapters.current_model_version(order)
     if not mv:
         return None
@@ -343,8 +367,7 @@ def process_order(order_id):
                 quote = pricing_services.calculate(order, mv, needs_support=vr.needs_support)
             except (pricing_services.QuoteError, DomainError):
                 quote = None
-                if order.status == S.DRAFT:
-                    pricing_services.invalidate(order)
+                pricing_services.invalidate(order)
             if order.status == S.NEW:
                 if vr.verdict != 'ERROR' and quote:
                     transition(order, S.CHECKED, role=SYSTEM)
@@ -354,13 +377,14 @@ def process_order(order_id):
     except Exception as exc:
         logger.exception('Ошибка при автоматической проверке/расчёте заказа %s: %s', order.number, exc)
         order.refresh_from_db()
+        pricing_services.invalidate(order)
         if order.status == S.NEW:
             transition(order, S.MANUAL_REVIEW, role=SYSTEM, reason='Ошибка автоматической обработки')
         return None
 
 
 def manual_recalculate(order, user):
-    res = process_order(order.pk)
+    res = process_order(order.pk, manual=True)
     if not res or not res[1]:
         raise err('Недостаточно данных для расчёта (проверьте модель и параметры).')
     return res[1]
@@ -424,9 +448,9 @@ def pay(order, user):
     _check_access(order, user, role)
     if order.status != S.AWAITING_PAYMENT:
         raise err('Оплата доступна только для заказов в статусе «Ожидает оплаты».', 'bad_status', 409)
-    quote = pricing_services.current_quote(order)
+    quote = _quote_for_current_model(order)
     if not quote:
-        raise err('Расчёт стоимости для заказа отсутствует.', 'no_quote', 409)
+        raise err('Расчёт стоимости для этой версии модели отсутствует.', 'no_quote', 409)
     payment_services.pay(order, quote.total)
     return transition(order, S.PAID, user=user)
 
@@ -472,6 +496,7 @@ def post_message(order, user, text, file_name=None, file_bytes=None):
         if order.status not in (S.DRAFT, S.CLARIFICATION, S.MANUAL_REVIEW):
             raise err('В текущем статусе новую версию модели загрузить нельзя.', 'bad_status', 409)
         mv = adapters.add_model_version(order, file_name or 'model.stl', file_bytes)
+        pricing_services.invalidate(order)
         text = text or f'Загружена новая версия модели (v{mv.version}).'
     msg = messaging_services.post(order, user, text, mv)
     event(order, 'MESSAGE', user, payload={'model_version': mv.version if mv else None})
@@ -497,7 +522,7 @@ def decision(order, user, action, reason=''):
     _lock_order(order)
     st = S(order.status)
     if action == 'approve':
-        quote = pricing_services.current_quote(order)
+        quote = _quote_for_current_model(order)
         if st == S.MANUAL_REVIEW:
             if (
                 not quote and order.technology_id and order.material_id
@@ -506,6 +531,8 @@ def decision(order, user, action, reason=''):
                 mv = adapters.current_model_version(order)
                 if mv and (mv.volume_cm3 or 0) > 0:
                     vr = adapters.latest_validation(order, mv)
+                    if not vr:
+                        raise err('Дождитесь проверки новой версии модели.', 'not_ready', 409)
                     quote = pricing_services.calculate(
                         order, mv, needs_support=bool(vr and vr.needs_support),
                     )

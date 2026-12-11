@@ -86,7 +86,14 @@ export default function ModelViewer({ orderId, version, format, height = 360, co
     let raf = 0
     setError(''); setLoading(true)
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+    let renderer: THREE.WebGLRenderer
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true })
+    } catch {
+      setError('3D-просмотр недоступен в этом браузере.')
+      setLoading(false)
+      return
+    }
     renderer.setPixelRatio(window.devicePixelRatio)
     const w = el.clientWidth || 600
     renderer.setSize(w, height)

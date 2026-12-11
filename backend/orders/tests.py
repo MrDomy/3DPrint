@@ -521,3 +521,52 @@ def test_repeat_hierarchy_inactive_parents(env_data):
     assert cloned.color is None
     assert cloned.delivery_method is None
     assert cloned.pickup_point is None
+
+
+def test_quote_frozen_from_invoice_through_payment(env_data):
+    client, manager = env_data['client'], env_data['manager']
+    order = _draft_with_params(client)
+    os_.attach_model(order, client, 'cube.stl', _binary_stl_cube(40, 40, 40))
+    os_.confirm(order, client)
+    os_.decision(order, manager, 'approve')
+    invoice = pricing_services.current_quote(order)
+    Technology.objects.filter(pk=order.technology_id).update(setup_cost=1150)
+    api = _api(client)
+    for status in (Status.AWAITING_PAYMENT, Status.PAID):
+        assert order.status == status
+        response = api.post(f'/api/orders/{order.pk}/quote', {}, format='json')
+        assert (response.status_code, response.data['code']) == (409, 'quote_locked')
+        assert os_.process_order(order.pk) is None
+        assert pricing_services.current_quote(order).pk == invoice.pk
+        if status == Status.AWAITING_PAYMENT:
+            os_.pay(order, client)
+    assert order.payments.get().amount == invoice.total
+
+
+def test_corrected_model_cannot_use_previous_quote(env_data):
+    client, manager = env_data['client'], env_data['manager']
+    order = _draft_with_params(client)
+    os_.attach_model(order, client, 'cube.stl', _binary_stl_cube())
+    os_.confirm(order, client)
+    os_.decision(order, manager, 'clarify', 'Исправьте модель')
+    os_.post_message(order, client, 'Исправление', 'flat.obj', b'v 0 0 0\nv 10 0 0\nv 0 10 0\nf 1 2 3\n')
+    order.refresh_from_db()
+    assert order.status == Status.MANUAL_REVIEW
+    assert pricing_services.current_quote(order) is None
+    with pytest.raises(DomainError) as exc:
+        os_.decision(order, manager, 'approve')
+    assert exc.value.code == 'no_quote'
+    os_.post_message(order, client, '', 'fixed.stl', _binary_stl_cube(30, 30, 30))
+    assert pricing_services.current_quote(order).model_version_num == 3
+    os_.decision(order, manager, 'approve')
+    assert order.status == Status.CHECKED
+
+
+def test_fractional_quantity_cannot_change_draft(env_data):
+    order = _draft_with_params(env_data['client'])
+    api = _api(env_data['client'])
+    for invalid in (1.9, '1.9', True):
+        response = api.patch(f'/api/orders/{order.pk}', {'quantity': invalid}, format='json')
+        assert response.status_code == 400
+    order.refresh_from_db()
+    assert order.quantity == 1

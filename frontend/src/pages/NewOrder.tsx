@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, errMsg, notifyNotificationsChanged } from '../api/client'
 import type { Order } from '../api/types'
 import ModelViewer from '../components/ModelViewerLazy'
@@ -43,8 +43,15 @@ async function loadCatalog(): Promise<CatalogData> {
 }
 
 export default function NewOrder() {
-  const nav = useNavigate()
+  const location = useLocation()
   const [sp] = useSearchParams()
+  return <OrderForm key={location.key} draftId={sp.get('draft')} />
+}
+
+type Patch = Record<string, unknown> | ((cur: Order) => Record<string, unknown>)
+
+function OrderForm({ draftId }: { draftId: string | null }) {
+  const nav = useNavigate()
   const [cat, setCat] = useState<CatalogData | null>(null)
   const [o, setO] = useState<Order | null>(null)
   const [step, setStep] = useState(0)
@@ -57,6 +64,8 @@ export default function NewOrder() {
   const [previewColor, setPreviewColor] = useState<ColorItem | null>(null)
   const orderRef = useRef<Order | null>(null)
   const patchQueueRef = useRef<Promise<Order | null>>(Promise.resolve(null))
+  const failedPatch = useRef<Patch | null>(null)
+  const [saving, setSaving] = useState(false)
   const mountedRef = useRef(true)
   orderRef.current = o
 
@@ -67,9 +76,12 @@ export default function NewOrder() {
 
   useEffect(() => { loadCatalog().then(setCat).catch(e => setError(errMsg(e))) }, [])
   useEffect(() => {
-    const d = sp.get('draft')
-    if (d) api<Order>(`/orders/${d}`).then(r => { orderRef.current = r; setO(r) }).catch(e => setError(errMsg(e)))
-  }, [sp])
+    let active = true
+    if (draftId) api<Order>(`/orders/${draftId}`).then(r => {
+      if (active) { orderRef.current = r; setO(r) }
+    }).catch(e => { if (active) setError(errMsg(e)) })
+    return () => { active = false }
+  }, [draftId])
   useEffect(() => { if (o) setQty(String(o.quantity ?? 1)) }, [o?.id, o?.quantity])
   useEffect(() => { if (o) setAddress(o.delivery_address ?? '') }, [o?.id, o?.delivery_address])
   useEffect(() => { if (o) setComment(o.comment ?? '') }, [o?.id, o?.comment])
@@ -115,13 +127,14 @@ export default function NewOrder() {
     } finally { setBusy(false) }
   }
 
-  function patch(body: Record<string, unknown> | ((cur: Order) => Record<string, unknown>)): Promise<Order | null> {
+  function patch(body: Patch): Promise<Order | null> {
+    setSaving(true)
     const run = patchQueueRef.current.then(async () => {
       const cur = orderRef.current
-      if (!cur) return null
-      const payload = typeof body === 'function' ? body(cur) : body
+      if (!cur || !mountedRef.current || failedPatch.current) return null
       setError('')
       try {
+        const payload = typeof body === 'function' ? body(cur) : body
         const updated = await api<Order>(`/orders/${cur.id}`, {
           method: 'PATCH',
           body: { version: cur.version, ...payload },
@@ -130,22 +143,35 @@ export default function NewOrder() {
         setO(updated)
         return updated
       } catch (e) {
+        failedPatch.current = body
         setError(errMsg(e))
         return null
       }
     })
-    patchQueueRef.current = run.catch(() => null)
+    patchQueueRef.current = run
+    void run.finally(() => { if (patchQueueRef.current === run) setSaving(false) })
     return run
+  }
+
+  function quantityValue(): number | null {
+    const n = Number(qty)
+    if (!Number.isSafeInteger(n) || n < 1 || n > 2147483647) {
+      setError('Введите целое количество копий от 1 до 2 147 483 647.')
+      return null
+    }
+    return n
   }
 
   async function flushPending(): Promise<boolean> {
     setBusy(true)
     try {
       await patchQueueRef.current
+      if (failedPatch.current || !mountedRef.current) return false
       const cur = orderRef.current
       if (!cur) return true
       const pending: Record<string, unknown> = {}
-      const parsedQty = Math.max(1, Number(qty) || 1)
+      const parsedQty = quantityValue()
+      if (parsedQty === null) return false
       if (parsedQty !== cur.quantity) {
         setQty(String(parsedQty))
         pending.quantity = parsedQty
@@ -159,7 +185,10 @@ export default function NewOrder() {
         }
         pending.desired_date = desiredDate || null
       }
-      if (Object.keys(pending).length === 0) return true
+      if (Object.keys(pending).length === 0) {
+        setError('')
+        return true
+      }
       return (await patch(pending)) !== null
     } finally {
       setBusy(false)
@@ -168,6 +197,10 @@ export default function NewOrder() {
 
   async function goNext() {
     if (!(await flushPending())) return
+    const saved = orderRef.current
+    if (step === 1 && !(saved?.technology && saved.material && saved.quality_profile && saved.color)) return
+    if (step === 2 && (!saved?.delivery_method ||
+        (cat?.delivery.find(d => d.id === saved.delivery_method?.id)?.type === 'PICKUP' && !saved.pickup_point))) return
     setStep(step + 1)
   }
 
@@ -177,6 +210,7 @@ export default function NewOrder() {
     setBusy(true); setError('')
     try {
       await api(`/orders/${o.id}/confirm`, { method: 'POST', body: {} })
+      if (!mountedRef.current) return
       notifyNotificationsChanged()
       nav(`/orders/${o.id}`)
     }
@@ -185,13 +219,19 @@ export default function NewOrder() {
 
   async function discard() {
     if (!o) return nav('/orders')
-    if (!confirm('Удалить черновик?')) return
-    await api(`/orders/${o.id}/cancel`, { method: 'POST', body: {} }).catch(() => {})
-    notifyNotificationsChanged()
-    nav('/orders')
+    if (!confirm('Отменить черновик?')) return
+    setBusy(true); setError('')
+    try {
+      await patchQueueRef.current
+      await api(`/orders/${o.id}/cancel`, { method: 'POST', body: {} })
+      if (mountedRef.current) {
+        notifyNotificationsChanged()
+        nav('/orders')
+      }
+    } catch (e) { setError(errMsg(e)) } finally { setBusy(false) }
   }
 
-  if (!cat) return error ? <ErrorBox message={error} /> : <Spinner />
+  if (!cat || (draftId && !o)) return error ? <ErrorBox message={error} /> : <Spinner />
 
   const techId = o?.technology?.id
   const materials = filterMaterials(cat, techId)
@@ -260,7 +300,7 @@ export default function NewOrder() {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-semibold">Новый заказ {o ? `· ${o.number}` : ''}</h1>
-        <button className="btn-secondary" onClick={discard}>Отменить</button>
+        <button className="btn-secondary" disabled={busy} onClick={discard}>Отменить</button>
       </div>
       <ol className="flex gap-2">
         {STEPS.map((s, i) => (
@@ -270,9 +310,18 @@ export default function NewOrder() {
         ))}
       </ol>
       <ErrorBox message={error} />
+      {failedPatch.current && o && <div className="flex gap-2">
+        <button className="btn-secondary" disabled={saving || busy} onClick={() => {
+          const change = failedPatch.current
+          failedPatch.current = null
+          if (change) void patch(change)
+        }}>Повторить сохранение</button>
+        <button className="btn-secondary" disabled={saving || busy}
+          onClick={() => nav('/orders/new?draft=' + o.id, { replace: true })}>Загрузить сохранённый черновик</button>
+      </div>}
 
       <div className="grid gap-4 lg:grid-cols-5">
-        <div className={`space-y-4 ${!(o?.model || o?.quote) ? 'lg:col-span-5' : 'lg:col-span-3'}`}>
+        <fieldset disabled={busy || saving || !!failedPatch.current} className={`min-w-0 space-y-4 ${!(o?.model || o?.quote) ? 'lg:col-span-5' : 'lg:col-span-3'}`}>
           {step === 0 && (
             <div className="card space-y-3">
               <h2 className="text-lg font-semibold">Загрузка 3D-модели</h2>
@@ -289,7 +338,7 @@ export default function NewOrder() {
                   height={380}
                 />
               )}
-              {o?.model && <p className="text-sm text-slate-500">{o.model.file_name} · {o.model.bbox.map(x => x.toFixed(1)).join(' × ')} мм · {o.model.volume_cm3.toFixed(1)} см³ · тел: {o.model.body_count}</p>}
+              {o?.model && <p className="text-sm text-slate-500">{o.model.file_name} · {o.model.bbox.map(x => x.toFixed(1)).join(' × ')} мм · {o.model.volume_cm3.toLocaleString('ru-RU', { maximumFractionDigits: 4 })} см³ · тел: {o.model.body_count}</p>}
             </div>
           )}
 
@@ -333,9 +382,8 @@ export default function NewOrder() {
                   value={qty}
                   onChange={e => setQty(e.target.value)}
                   onBlur={() => {
-                    const n = Math.max(1, Number(qty) || 1)
-                    setQty(String(n))
-                    if (n !== o.quantity) void patch({ quantity: n })
+                    const n = quantityValue()
+                    if (n !== null && n !== o.quantity) void patch({ quantity: n })
                   }}
                 />
               </Field>
@@ -442,7 +490,7 @@ export default function NewOrder() {
               <button className="btn-primary w-full" disabled={busy || !o.model} onClick={confirmOrder}>Подтвердить заказ</button>
             </div>
           )}
-        </div>
+        </fieldset>
 
         {(o?.model || o?.quote) && (
           <aside className="space-y-4 lg:col-span-2">
@@ -484,8 +532,8 @@ export default function NewOrder() {
       </div>
 
       <div className="flex justify-between">
-        <button className="btn-secondary" disabled={step === 0} onClick={() => setStep(step - 1)}>Назад</button>
-        {step < 3 && <button className="btn-primary" disabled={!canNext || busy} onClick={goNext}>Далее</button>}
+        <button className="btn-secondary" disabled={step === 0 || busy || saving} onClick={() => setStep(step - 1)}>Назад</button>
+        {step < 3 && <button className="btn-primary" disabled={!canNext || busy || !!failedPatch.current} onClick={goNext}>Далее</button>}
       </div>
     </div>
   )

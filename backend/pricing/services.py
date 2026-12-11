@@ -3,15 +3,26 @@
 Берёт параметры тарифов из catalog.services и при наличии модуля scheduling
 учитывает время ожидания очереди W.
 """
+import math
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
 
 from catalog import services as catalog_services
 from orders.exceptions import DomainError
+from orders.models import Status
 
-from .formulas import compute_quote, round_half_up
+from .formulas import compute_quote
 from .models import Quote
+
+
+RECALCULABLE = {Status.DRAFT, Status.NEW, Status.CHECKED, Status.CLARIFICATION, Status.MANUAL_REVIEW}
+
+
+def lock_for_pricing(order):
+    status = type(order).objects.select_for_update().values_list('status', flat=True).get(pk=order.pk)
+    if status not in RECALCULABLE:
+        raise DomainError('В этом статусе смета зафиксирована.', 'quote_locked', 409)
 
 
 class QuoteError(DomainError):
@@ -82,6 +93,7 @@ def calculate(
     needs_support=False, adjustment=None, queue_wait_h=None,
 ):
     """Считает и сохраняет Quote. Бросает QuoteError, если не хватает параметров."""
+    lock_for_pricing(order)
     if not (order.technology and order.material and order.quality_profile and order.delivery_method):
         raise QuoteError('Заполнены не все параметры заказа.')
 
@@ -93,7 +105,6 @@ def calculate(
 
     tariff = get_active_tariff()
     params = get_tariff_params()
-    type(order).objects.select_for_update().filter(pk=order.pk).first()
     prev = Quote.objects.select_for_update().filter(order=order, is_current=True).first()
     adj_dec = _parse_decimal(adjustment) if adjustment is not None else (
         prev.adjustment if prev else Decimal('0.00')
@@ -120,17 +131,23 @@ def calculate(
         delivery_price=dm.price, delivery_days=dm.days, adjustment=adj_dec, queue_wait_h=wait,
         c_min=c_min, printer_hours_per_day=printer_h, post_hours_per_day=post_h,
     )
-    if r.total < 0:
+    if r.base_total + adj_dec < 0:
         raise DomainError('Итоговая стоимость заказа не может быть отрицательной.', 'validation', 400)
 
-    base_total = Decimal(str(round(max(float(c_min), r.cost_base + r.cost_post) + r.cost_delivery, 4)))
     Quote.objects.filter(order=order, is_current=True).update(is_current=False)
     return Quote.objects.create(
         order=order, tariff_version=tariff,
+        model_version_num=getattr(mv, 'version', None),
+        tariff_details={
+            'setup': float(tech.setup_cost),
+            'quality_factor': float(q.price_factor),
+            'quality_cost': round(r.cost_base - (r.cost_material + r.cost_machine + float(tech.setup_cost)), 2),
+            'minimum_surcharge': round(max(0, float(c_min) - r.cost_base - r.cost_post), 2),
+        },
         cost_material=round(r.cost_material, 2), cost_machine=round(r.cost_machine, 2),
         cost_post=round(r.cost_post, 2), cost_delivery=round(r.cost_delivery, 2),
-        adjustment=adj_dec, base_total=base_total, total=r.total,
-        print_hours=round(r.print_hours, 2), mass_g=round(r.mass_g, 2),
+        adjustment=adj_dec, base_total=r.base_total, total=r.total,
+        print_hours=round(r.print_hours, 6), mass_g=round(r.mass_g, 6),
         estimated_days=r.estimated_days, is_current=True,
     )
 
@@ -139,20 +156,21 @@ def calculate(
 def apply_adjustment(order, adjustment):
     """Корректировка цены администратором с проверкой неотрицательного итога и блокировкой."""
     adj_dec = _parse_decimal(adjustment)
-    type(order).objects.select_for_update().filter(pk=order.pk).first()
+    lock_for_pricing(order)
     q = Quote.objects.select_for_update().filter(order=order, is_current=True).first()
     if not q:
         raise QuoteError('Расчёт отсутствует.', 'no_quote', 409)
     base = q.base_total if q.base_total is not None else (Decimal(q.total) - q.adjustment)
-    new_total = round_half_up(float(base + adj_dec))
-    if new_total < 0:
+    adjusted = base + adj_dec
+    if adjusted < 0:
         raise DomainError('Итоговая стоимость заказа не может быть отрицательной.', 'validation', 400)
     Quote.objects.filter(order=order, is_current=True).update(is_current=False)
     return Quote.objects.create(
         order=order, tariff_version=q.tariff_version,
+        model_version_num=q.model_version_num, tariff_details=q.tariff_details,
         cost_material=q.cost_material, cost_machine=q.cost_machine,
         cost_post=q.cost_post, cost_delivery=q.cost_delivery,
-        adjustment=adj_dec, base_total=q.base_total, total=new_total,
+        adjustment=adj_dec, base_total=base, total=math.ceil(adjusted),
         print_hours=q.print_hours, mass_g=q.mass_g,
         estimated_days=q.estimated_days, is_current=True,
     )

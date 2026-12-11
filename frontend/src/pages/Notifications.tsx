@@ -11,11 +11,13 @@ export default function Notifications() {
   const [items, setItems] = useState<NotificationItem[] | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [unreadCount, setUnreadCount] = useState(0)
 
   const load = () =>
     api<{ unread: number; results: NotificationItem[] }>('/notifications')
       .then(d => {
         setItems(d.results)
+        setUnreadCount(d.unread)
         notifyNotificationsChanged(d.unread)
       })
       .catch(e => setError(errMsg(e)))
@@ -26,24 +28,18 @@ export default function Notifications() {
     if (n.is_read) return
     try {
       await api(`/notifications/${n.id}/read`, { method: 'POST' })
-      setItems(list => {
-        if (!list) return list
-        const next = list.map(x => x.id === n.id ? { ...x, is_read: true } : x)
-        notifyNotificationsChanged(next.filter(x => !x.is_read).length)
-        return next
-      })
+      await load()
     } catch (e) {
       setError(errMsg(e))
     }
   }
 
   async function readAll() {
-    if (!items || items.every(x => x.is_read)) return
+    if (!unreadCount) return
     setBusy(true); setError('')
     try {
       await api('/notifications/read-all', { method: 'POST', body: {} })
-      setItems(list => list && list.map(x => ({ ...x, is_read: true })))
-      notifyNotificationsChanged(0)
+      await load()
     } catch (e) {
       setError(errMsg(e))
     } finally { setBusy(false) }
@@ -54,7 +50,6 @@ export default function Notifications() {
     if (!n.order_id) return isClient ? '/orders' : '/manager'
     return isClient ? `/orders/${n.order_id}` : `/manager/orders/${n.order_id}`
   }
-  const unreadCount = items ? items.filter(x => !x.is_read).length : 0
 
   async function openOrder(n: NotificationItem) {
     await read(n)
