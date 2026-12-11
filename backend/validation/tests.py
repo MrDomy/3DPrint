@@ -19,6 +19,7 @@ from validation.contracts import ValidationContext
 from validation.services import (
     MAX_3MF_UNCOMPRESSED_SIZE,
     MAX_FILE_SIZE,
+    _minimum_sampled_thickness,
     _validate_3mf_archive,
 )
 
@@ -199,6 +200,17 @@ class ValidationTests(APITestCase):
         self.assertIn("W-02", {finding.code for finding in fdm_result.findings})
         self.assertNotIn("W-02", {finding.code for finding in sls_result.findings})
 
+    def test_thickness_ignores_first_exit_through_adjacent_face(self):
+        mesh = box_mesh((10, 10, 10))
+        adjacent = np.flatnonzero(mesh.face_normals @ mesh.face_normals[0] == 0)[0]
+        opposite = np.flatnonzero(mesh.face_normals @ mesh.face_normals[1] == -1)[0]
+        origins = mesh.triangles_center[:2]
+        hits = origins - mesh.face_normals[:2] * np.array([[0.02], [10.0]])
+        with patch.object(mesh.ray, "intersects_id", return_value=(
+            np.array([adjacent, opposite]), np.array([0, 1]), hits,
+        )):
+            self.assertAlmostEqual(_minimum_sampled_thickness(mesh), 10)
+
     def test_overhang_warning_sets_support_result(self):
         mesh = box_mesh()
         mesh.apply_transform(
@@ -227,6 +239,9 @@ class ValidationTests(APITestCase):
         )
 
         self.assertIn("W-04", {finding.code for finding in separate_result.findings})
+        finding = next(finding for finding in separate_result.findings if finding.code == "W-04")
+        self.assertIn("(2)", finding.message)
+        self.assertIn("нужен файл 3MF", finding.message)
         self.assertNotIn("W-04", {finding.code for finding in assembly_result.findings})
 
     def test_warns_about_suspicious_model_units(self):

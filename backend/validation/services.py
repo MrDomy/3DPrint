@@ -17,6 +17,7 @@ from .contracts import (
     ValidationFinding,
     ValidationResult,
 )
+from .warnings import OVERHANG_WARNING, multibody_warning, thin_wall_warning
 
 
 MAX_FILE_SIZE = 50 * 1024 * 1024
@@ -24,6 +25,7 @@ MAX_3MF_UNCOMPRESSED_SIZE = 500 * 1024 * 1024
 MAX_3MF_ENTRIES = 2000
 MAX_3MF_RATIO = 100
 MAX_THICKNESS_SAMPLES = 2048
+GEOMETRY_CHECKS_VERSION = 2
 OVERHANG_THRESHOLD_DEGREES = 45.0
 SUPPORTED_FORMATS = {
     ".stl": "stl",
@@ -246,16 +248,23 @@ def _minimum_sampled_thickness(mesh: trimesh.Trimesh) -> float | None:
         num=sample_count,
         dtype=np.int64,
     )
-    thickness = trimesh.proximity.thickness(
-        mesh,
-        mesh.triangles_center[indices],
-        normals=mesh.face_normals[indices],
-        method="ray",
+    points = mesh.triangles_center[indices]
+    normals = mesh.face_normals[indices]
+    faces, rays, hits = mesh.ray.intersects_id(
+        points, -normals, return_locations=True, multiple_hits=True,
     )
-    finite_thickness = thickness[np.isfinite(thickness)]
-    if len(finite_thickness) == 0:
+    distances = np.linalg.norm(hits - points[rays], axis=1)
+    valid = (faces != indices[rays]) & np.isfinite(distances) & (distances > trimesh.constants.tol.planar)
+    faces, rays, distances = faces[valid], rays[valid], distances[valid]
+    if not len(rays):
         return None
-    return float(np.min(finite_thickness))
+    # Measure the first exit only. A cut through an adjacent bevel is not wall thickness.
+    ordered = np.lexsort((distances, rays))
+    ordered_rays = rays[ordered]
+    first = ordered[np.r_[True, ordered_rays[1:] != ordered_rays[:-1]]]
+    opposite = np.einsum("ij,ij->i", normals[rays[first]], mesh.face_normals[faces[first]])
+    thickness = distances[first][opposite <= -0.5]
+    return float(thickness.min()) if len(thickness) else None
 
 
 def _has_supported_overhang(mesh: trimesh.Trimesh) -> bool:
@@ -662,7 +671,7 @@ def validate_model_file(
             _finding(
                 "W-04",
                 "warning",
-                "В файле несколько несвязанных тел, а сборка не выбрана.",
+                multibody_warning(body_count, extension),
             )
         )
 
@@ -683,11 +692,7 @@ def validate_model_file(
                 _finding(
                     "W-02",
                     "warning",
-                    (
-                        "Подозрение на тонкие стенки: оценка "
-                        f"{minimum_thickness:.2f} мм меньше порога "
-                        f"{thickness_threshold:.1f} мм для {technology}."
-                    ),
+                    thin_wall_warning(minimum_thickness, thickness_threshold, technology),
                 )
             )
 
@@ -697,7 +702,7 @@ def validate_model_file(
             _finding(
                 "W-03",
                 "warning",
-                "Обнаружены нависания более 45°; могут потребоваться поддержки.",
+                OVERHANG_WARNING,
             )
         )
 
@@ -793,10 +798,6 @@ def analyze_mesh_bytes(file_name: str, data: bytes) -> dict:
     volume_cm3 = round(vol_mm3 / 1000.0, 4) if np.isfinite(vol_mm3) and vol_mm3 > 0 else 0.0
 
     min_thickness = _minimum_sampled_thickness(mesh)
-    if min_thickness is None:
-        area = float(mesh.area) if mesh.area else 0.0
-        min_dim = min(float(x) for x in extents) if len(extents) else 0.0
-        min_thickness = min(min_dim, (vol_mm3 / area) * 2.0) if area else min_dim
 
     needs_support = _has_supported_overhang(mesh)
     return {
@@ -804,9 +805,10 @@ def analyze_mesh_bytes(file_name: str, data: bytes) -> dict:
         "volume_cm3": volume_cm3,
         "body_count": int(body_count),
         "analysis": {
+            "checks_version": GEOMETRY_CHECKS_VERSION,
             "watertight": watertight,
             "repaired": repaired,
-            "min_thickness_mm": round(float(min_thickness), 4),
+            "min_thickness_mm": round(min_thickness, 4) if min_thickness is not None else None,
             "needs_support": needs_support,
         },
     }
@@ -828,14 +830,15 @@ def validate(order, mv):
 
     analysis = getattr(mv, "analysis", None) or {}
     body_count = getattr(mv, "body_count", None)
-    if not analysis and getattr(mv, "file", None):
+    analyzed = None
+    if analysis.get("checks_version") != GEOMETRY_CHECKS_VERSION and getattr(mv, "file", None):
         try:
             with mv.file.open("rb") as fh:
                 analyzed = analyze_mesh_bytes(mv.file_name, fh.read())
             analysis = analyzed["analysis"]
-            body_count = body_count or analyzed["body_count"]
+            body_count = analyzed["body_count"]
         except Exception:
-            analysis = {}
+            pass
 
     body_count = int(body_count or 1)
     bbox = [mv.bbox_x or 0, mv.bbox_y or 0, mv.bbox_z or 0]
@@ -916,15 +919,12 @@ def validate(order, mv):
         issues.append({"code": "W-01", "message": msg})
 
     thin_map = params.get("thin_wall_mm", MIN_WALL_THICKNESS_MM)
-    if (
-        tech
-        and analysis.get("min_thickness_mm") is not None
-        and analysis["min_thickness_mm"] < thin_map.get(tech.code, 0.8)
-    ):
+    min_thickness = analysis.get("min_thickness_mm")
+    if tech and min_thickness is not None and min_thickness < (threshold := thin_map.get(tech.code, 0.8)):
         issues.append(
             {
                 "code": "W-02",
-                "message": "Обнаружены слишком тонкие стенки для выбранной технологии.",
+                "message": thin_wall_warning(min_thickness, threshold, tech.code),
             }
         )
 
@@ -933,7 +933,7 @@ def validate(order, mv):
         issues.append(
             {
                 "code": "W-03",
-                "message": "Обнаружены нависания более 45°: потребуются поддержки.",
+                "message": OVERHANG_WARNING,
             }
         )
 
@@ -944,7 +944,7 @@ def validate(order, mv):
         issues.append(
             {
                 "code": "W-04",
-                "message": "Модель состоит из нескольких тел, а «Сборка» не выбрана.",
+                "message": multibody_warning(body_count, mv.format or ""),
             }
         )
 
@@ -978,6 +978,10 @@ def validate(order, mv):
         )
         pm.validation_errors = [item["message"] for item in issues]
         existing_result = dict(pm.validation_result or {})
+        if analyzed is not None:
+            version_metrics = dict(existing_result.get("version_metrics") or {})
+            version_metrics[str(mv.version)] = {"body_count": body_count, "analysis": analysis}
+            existing_result["version_metrics"] = version_metrics
         existing_result.update(
             {
                 "state": "completed",

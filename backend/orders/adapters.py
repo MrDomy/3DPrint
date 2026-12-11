@@ -19,6 +19,7 @@ from django.utils import timezone
 
 from catalog import dto as catalog_dto
 from catalog import services as catalog_services
+from validation.warnings import OVERHANG_WARNING, multibody_warning, thin_wall_warning
 
 from .exceptions import DomainError
 
@@ -406,14 +407,15 @@ def validate_order_model(order, mv):
         issues.append({'code': 'W-01', 'message': msg})
 
     thin_map = params.get('thin_wall_mm', DEFAULT_THIN)
-    if tech and an.get('min_thickness_mm') is not None and an['min_thickness_mm'] < thin_map.get(tech.code, 0.8):
-        issues.append({'code': 'W-02', 'message': 'Обнаружены слишком тонкие стенки для выбранной технологии.'})
+    min_thickness = an.get('min_thickness_mm')
+    if tech and min_thickness is not None and min_thickness < (threshold := thin_map.get(tech.code, 0.8)):
+        issues.append({'code': 'W-02', 'message': thin_wall_warning(min_thickness, threshold, tech.code)})
     if (an.get('overhang_ratio') or 0) > 0.05:
         needs_support = True
-        issues.append({'code': 'W-03', 'message': 'Обнаружены нависания более 45°: потребуются поддержки.'})
+        issues.append({'code': 'W-03', 'message': OVERHANG_WARNING})
     has_assembly = any(getattr(p, 'code', '') == 'ASSEMBLY' or p.name == 'Сборка' for p in pps)
     if (mv.body_count or 1) > 1 and not has_assembly:
-        issues.append({'code': 'W-04', 'message': 'Модель состоит из нескольких тел, а «Сборка» не выбрана.'})
+        issues.append({'code': 'W-04', 'message': multibody_warning(mv.body_count, mv.format)})
     if bbox and max(bbox) > 0 and (min(bbox) < 1 or max(bbox) > 1000):
         issues.append({'code': 'W-05', 'message': 'Подозрительные единицы измерения: габарит < 1 мм или > 1000 мм.'})
 
