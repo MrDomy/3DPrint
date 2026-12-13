@@ -43,7 +43,7 @@ const TONE: Record<string, string> = {
   CLARIFICATION: 'bg-orange-100 text-orange-800 dark:bg-orange-900/50 dark:text-orange-200',
   REJECTED: 'bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-200',
   CANCELLED: 'bg-rose-100 text-rose-800 dark:bg-rose-900/50 dark:text-rose-200',
-  COMPLETED: 'bg-teal-100 text-teal-800 dark:bg-teal-900/50 dark:text-teal-200',
+  COMPLETED: 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/50 dark:text-emerald-200',
 }
 export function StatusBadge({ status }: { status: string }) {
   const cls = TONE[status] ?? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-900/50 dark:text-indigo-200'

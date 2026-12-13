@@ -21,6 +21,7 @@ from validation.services import (
     MAX_FILE_SIZE,
     _minimum_sampled_thickness,
     _validate_3mf_archive,
+    analyze_mesh_bytes,
 )
 
 
@@ -110,6 +111,28 @@ class ValidationTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertTrue(response.data["valid"])
         self.assertEqual(response.data["dimensions"], [10.0, 20.0, 30.0])
+
+    def test_analyzes_obj_with_texture_coordinates(self):
+        obj = b"""o tetrahedron
+v 0 0 0
+v 10 0 0
+v 0 10 0
+v 0 0 10
+vt 0 0
+vt 1 0
+vt 0 1
+vt 1 1
+usemtl sample
+f 1/1 3/3 2/2
+f 1/1 2/2 4/4
+f 1/1 4/4 3/3
+f 2/2 3/3 4/4
+"""
+
+        result = analyze_mesh_bytes("textured.obj", obj)
+
+        self.assertEqual(result["bbox"], [10.0, 10.0, 10.0])
+        self.assertEqual(result["body_count"], 1)
 
     def test_revalidates_saved_model(self):
         model = PrintModel.objects.create(
