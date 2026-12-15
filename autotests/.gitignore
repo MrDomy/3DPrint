@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+.pytest_cache/
+allure-*/
+test-results/
+gateway.local.json
+gateway.*.local.json

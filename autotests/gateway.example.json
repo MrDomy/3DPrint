@@ -1,0 +1,34 @@
+{
+  "url": "https://qa.example.invalid",
+  "disposable": false,
+  "payment_mode": "stub",
+  "mailpit": "http://127.0.0.1:8025",
+  "mail_domain": "qa.example.org",
+  "users": {
+    "client": {"email": "client@example.org", "password": ""},
+    "second": {"email": "other@example.org", "password": ""},
+    "manager": {"email": "manager@example.org", "password": ""},
+    "admin": {"email": "admin@example.org", "password": ""}
+  },
+  "orders": {
+    "checked": 101, "pickup": 102, "courier": 103, "confirm": 104,
+    "cancel": 105, "pay": 106, "repeat_payment": 107, "automatic": 108,
+    "history": 109, "notification": 110, "chat": 111, "revision": 112,
+    "private": 113, "transitions": 114, "clarify": 115, "reject": 116,
+    "approve": 117, "compatible": 118, "incompatible": 119,
+    "finishing": 120, "tariff": 121
+  },
+  "pickup": {"method": 1, "point": 1, "price": 0, "days": 2},
+  "courier": {"method": 2, "price": 390, "days": 3},
+  "compatible": {"technology": 1, "material": 1, "quality_profile": 1, "color": 1},
+  "incompatible": {"technology": 1, "material": 5},
+  "finishing": [
+    {"ids": [], "total": 500, "days": 2},
+    {"ids": [1], "total": 850, "days": 3},
+    {"ids": [1,2,3], "total": 1600, "days": 5}
+  ],
+  "tariff": [
+    {"quantity": 1, "total": 500, "days": 2},
+    {"quantity": 3, "total": 1500, "days": 4}
+  ]
+}
