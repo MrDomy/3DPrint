@@ -21,6 +21,10 @@ export const ORDERING_OPTIONS: { value: string; label: string }[] = [
   { value: 'created_at', label: 'Сначала старые' },
   { value: '-priority', label: 'Сначала срочные' },
   { value: 'status', label: 'По статусу' },
+  { value: 'material', label: 'По материалу (А–Я)' },
+  { value: '-material', label: 'По материалу (Я–А)' },
+  { value: 'workshop', label: 'По цеху (А–Я)' },
+  { value: '-workshop', label: 'По цеху (Я–А)' },
   { value: 'number', label: 'По номеру' },
 ]
 export const DEFAULT_ORDERING = '-created_at'

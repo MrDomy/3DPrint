@@ -19,6 +19,7 @@ from orders import services as os_
 from orders.exceptions import DomainError
 from orders.models import InsertOnlyError, Order, OrderEvent, Status
 from pricing import services as pricing_services
+from scheduling.models import Assignment
 from users.models import User
 
 pytestmark = pytest.mark.django_db
@@ -581,6 +582,7 @@ def test_manual_quote_when_automatic_calculation_fails(env_data):
         assert _api(user).post(endpoint, fields, format='json').status_code == 403
     api = _api(admin)
     assert api.post(endpoint, {**fields, 'amount': '-1'}, format='json').status_code == 400
+    assert api.post(endpoint, {**fields, 'amount': '9999999999.01'}, format='json').status_code == 400
     assert api.post(endpoint, {**fields, 'reason': ' '}, format='json').status_code == 400
     assert api.post(endpoint, {**fields, 'model_version': 2}, format='json').status_code == 409
     result = api.post(endpoint, fields, format='json')
@@ -591,6 +593,11 @@ def test_manual_quote_when_automatic_calculation_fails(env_data):
     assert order.events.get(type='MANUAL_QUOTE_SET').actor == admin
     assert AuditLog.objects.filter(entity_type='pricing.Quote', action='CREATE', actor=admin).exists()
     assert api.post(endpoint, fields, format='json').status_code == 409
+    excess = api.post(url + '/adjustment', {
+        'adjustment': '9999999999', 'reason': 'Некорректная сумма',
+    }, format='json')
+    assert (excess.status_code, excess.data['code']) == (400, 'price_limit')
+    assert pricing_services.current_quote(order).total == 741
 
     os_.process_order(order.pk)
     assert pricing_services.current_quote(order).is_manual
@@ -628,3 +635,43 @@ def test_fractional_quantity_cannot_change_draft(env_data):
         assert response.status_code == 400
     order.refresh_from_db()
     assert order.quantity == 1
+
+
+def test_manager_queue_sorts_material_and_current_workshop(env_data):
+    client = env_data['client']
+    pla = Material.objects.get(name='PLA')
+    abs_ = Material.objects.get(name='ABS')
+    printers = list(Printer.objects.filter(name__in=['FDM-01', 'FDM-02']).order_by('workshop__name'))
+    assert printers[0].workshop_id != printers[1].workshop_id
+    first = Order.objects.create(client=client, status=Status.DISTRIBUTED, number='SORT-1', material=pla)
+    second = Order.objects.create(client=client, status=Status.DISTRIBUTED, number='SORT-2', material=abs_)
+    third = Order.objects.create(client=client, status=Status.CHECKED, number='SORT-3')
+    now = timezone.now()
+
+    def assign(order, printer, current):
+        Assignment.objects.create(
+            order=order, printer=printer, is_current=current,
+            planned_start=now, planned_end=now + timedelta(hours=1), planned_hours=1,
+        )
+
+    assign(first, printers[1], False)
+    assign(first, printers[0], True)
+    assign(second, printers[1], True)
+    api = _api(env_data['manager'])
+    for ordering, expected in {
+        'material': [second, first, third],
+        '-material': [first, second, third],
+        'workshop': [first, second, third],
+        '-workshop': [second, first, third],
+    }.items():
+        result = api.get('/api/orders', {'ordering': ordering})
+        assert result.status_code == 200
+        assert result.data['count'] == 3
+        assert [row['id'] for row in result.data['results']] == [str(o.pk) for o in expected]
+
+    filtered = api.get('/api/orders', {'ordering': 'workshop', 'workshop': str(printers[1].workshop_id)})
+    assert [row['id'] for row in filtered.data['results']] == [str(second.pk)]
+    assert filtered.data['results'][0]['workshop_name'] == printers[1].workshop.name
+    client_list = _api(client).get('/api/orders', {'ordering': 'workshop'})
+    assert client_list.status_code == 200
+    assert 'workshop_name' not in client_list.data['results'][0]

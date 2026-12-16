@@ -3,6 +3,8 @@ from decimal import Decimal
 
 from rest_framework import serializers
 
+from pricing.services import MAX_PAYABLE_TOTAL
+
 from . import adapters
 from .models import Status
 from .permissions import CLIENT, MANAGER, get_role
@@ -15,7 +17,7 @@ def _s(x):
 
 class ManualQuoteInput(serializers.Serializer):
     amount = serializers.DecimalField(
-        max_digits=12, decimal_places=2, min_value=Decimal('0'), max_value=Decimal('9999999999.99'),
+        max_digits=12, decimal_places=2, min_value=Decimal('0'), max_value=MAX_PAYABLE_TOTAL,
     )
     print_hours = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=Decimal('0.01'))
     estimated_days = serializers.IntegerField(min_value=1, max_value=36500)
@@ -118,6 +120,7 @@ def summary(o):
         'created_at': o.created_at,
         'updated_at': o.updated_at,
         'client': user_brief(o.client),
+        **({'workshop_name': o.workshop_name} if hasattr(o, 'workshop_name') else {}),
     }
 
 

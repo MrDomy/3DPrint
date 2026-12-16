@@ -53,6 +53,13 @@ describe('фильтры очереди', () => {
     expect(back).toEqual(f)
     expect(filtersToSearch(filtersFromSearch(new URLSearchParams('')))).toEqual({})
   })
+  it('передаёт сортировку по материалу и цеху из адреса в API', () => {
+    for (const sort of ['material', '-material', 'workshop', '-workshop']) {
+      const f = filtersFromSearch(new URLSearchParams({ sort }))
+      expect(queueParams(f).ordering).toBe(sort)
+      expect(filtersToSearch(f).sort).toBe(sort)
+    }
+  })
   it('статус вкладки уходит в запрос, явный статус важнее вкладки', () => {
     const byTab = queueParams(filtersFromSearch(new URLSearchParams('tab=production')))
     expect(byTab.status).toBe('DISTRIBUTED,PRINTING,POST_PROCESSING')

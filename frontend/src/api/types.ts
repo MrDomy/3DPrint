@@ -51,6 +51,7 @@ export interface OrderSummary {
   id: string; number: string; status: string; status_label: string; priority: number; quantity: number
   material: Ref | null; technology: { id: string; code: string } | null
   total: number | null; created_at: string; updated_at: string
+  workshop_name?: string | null
   client: { id: string; full_name: string; email: string; role: string }
 }
 export interface OrderList { count: number; page: number; page_size: number; results: OrderSummary[] }
