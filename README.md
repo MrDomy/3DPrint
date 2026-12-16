@@ -59,12 +59,11 @@ docker compose exec backend python manage.py migrate
 # Создаем суперпользователя для админки (придумайте логин/пароль)
 docker compose exec backend python manage.py createsuperuser
 
-# Устанавливаем boto3 локально и создаем бакет в S3 (если у вас установлен Python)
-pip install boto3
-python scripts/init_s3.py
+# Бакет обычно создается при запуске backend; повторный запуск безопасен
+docker compose exec backend python /scripts/init_s3.py
 ```
 
-*(Если локального Python нет, бакет можно создать вручную в веб-интерфейсе SILO).*
+*(Если backend не запущен, бакет можно создать вручную в веб-интерфейсе SILO).*
 
 ## 🔗 Доступные сервисы после запуска:
 - Клиентский портал (React): http://localhost:5173/client
