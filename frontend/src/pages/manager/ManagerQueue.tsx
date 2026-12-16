@@ -116,7 +116,7 @@ export default function ManagerQueue() {
             <thead className="border-b border-slate-200 dark:border-slate-800">
               <tr>
                 <th className="th">Номер</th><th className="th">Статус</th><th className="th">Клиент</th>
-                <th className="th">Материал</th><th className="th">Кол-во</th><th className="th">Стоимость</th>
+                <th className="th">Материал</th><th className="th">Цех</th><th className="th">Кол-во</th><th className="th">Стоимость</th>
                 <th className="th">Создан</th><th className="th">Обновлён</th>
               </tr>
             </thead>
@@ -131,6 +131,7 @@ export default function ManagerQueue() {
                   <td className="td"><StatusBadge status={o.status} /></td>
                   <td className="td"><div>{o.client.full_name}</div><div className="text-xs text-slate-500">{o.client.email}</div></td>
                   <td className="td">{o.material?.name ?? '—'}{o.technology ? <span className="text-slate-500"> · {o.technology.code}</span> : null}</td>
+                  <td className="td">{o.workshop_name ?? '—'}</td>
                   <td className="td">{o.quantity}</td>
                   <td className="td">{rub(o.total)}</td>
                   <td className="td">{fmtDate(o.created_at)}</td>
@@ -138,7 +139,7 @@ export default function ManagerQueue() {
                 </tr>
               ))}
               {data.results.length === 0 && (
-                <tr><td className="td py-6 text-center text-slate-500" colSpan={8}>Заказов по выбранным условиям нет.</td></tr>
+                <tr><td className="td py-6 text-center text-slate-500" colSpan={9}>Заказов по выбранным условиям нет.</td></tr>
               )}
             </tbody>
           </table>

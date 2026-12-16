@@ -4,7 +4,8 @@ import uuid
 from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Prefetch, Q
+from django.db.models import F, OuterRef, Prefetch, Q, Subquery
+from django.db.models.functions import Lower
 from django.http import FileResponse, Http404
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
@@ -14,6 +15,7 @@ from rest_framework.views import APIView
 
 from messaging import services as messaging_services
 from pricing.models import Quote
+from scheduling.models import Assignment
 
 from . import adapters
 from . import serializers as ser
@@ -32,6 +34,10 @@ ALLOWED_ORDERING = {
     '-status': '-status',
     'number': 'number',
     '-number': '-number',
+    'material': Lower('material__name').asc(nulls_last=True),
+    '-material': Lower('material__name').desc(nulls_last=True),
+    'workshop': Lower('workshop_name').asc(nulls_last=True),
+    '-workshop': Lower('workshop_name').desc(nulls_last=True),
 }
 
 
@@ -69,10 +75,14 @@ class OrderListCreate(APIView):
             .prefetch_related(Prefetch('quotes', queryset=Quote.objects.filter(is_current=True)))
         )
         p = request.query_params
-        if get_role(request.user) == 'CLIENT':
+        client_view = get_role(request.user) == 'CLIENT'
+        if client_view:
             qs = qs.filter(client=request.user)
         else:
-            qs = qs.exclude(status='DRAFT')
+            current_workshop = Assignment.objects.filter(
+                order_id=OuterRef('pk'), is_current=True,
+            ).order_by().values('printer__workshop__name')[:1]
+            qs = qs.exclude(status='DRAFT').annotate(workshop_name=Subquery(current_workshop))
         if p.get('status'):
             qs = qs.filter(status__in=[s.strip() for s in p['status'].split(',') if s.strip()])
         if p.get('priority') not in (None, ''):
@@ -103,8 +113,11 @@ class OrderListCreate(APIView):
                 | Q(client__first_name__icontains=p['q'])
                 | Q(client__last_name__icontains=p['q'])
             )
-        ordering = ALLOWED_ORDERING.get(p.get('ordering') or '-created_at', '-created_at')
-        qs = qs.distinct().order_by(ordering, '-created_at')
+        sort_key = p.get('ordering') or '-created_at'
+        if client_view and sort_key in ('workshop', '-workshop'):
+            sort_key = '-created_at'
+        ordering = ALLOWED_ORDERING.get(sort_key, '-created_at')
+        qs = qs.distinct().order_by(ordering, '-created_at', 'pk')
         try:
             page = max(int(p.get('page', 1)), 1)
         except ValueError:

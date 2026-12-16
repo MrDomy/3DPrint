@@ -134,7 +134,7 @@ export default function ActionsPanel({ order, role, busy, onAct }: Props) {
           <p className="text-xs text-slate-500">Укажите полную цену с доставкой и оценку времени печати для подбора принтера.</p>
           <div className="grid gap-2 sm:grid-cols-3">
             <Field label="Полная цена, ₽">
-              <input className="input" name="amount" type="number" required min="0" max="9999999999.99" step="0.01" />
+              <input className="input" name="amount" type="number" required min="0" max="9999999999" step="0.01" />
             </Field>
             <Field label="Время печати, ч">
               <input className="input" name="print_hours" type="number" required min="0.01" max="999999.99" step="0.01" />
@@ -148,6 +148,9 @@ export default function ActionsPanel({ order, role, busy, onAct }: Props) {
           </Field>
           <button className="btn-secondary" disabled={busy}>Сохранить смету</button>
         </form>
+      )}
+      {role === 'MANAGER' && order.status === 'MANUAL_REVIEW' && order.model && !order.quote && (
+        <p className="text-sm text-slate-600 dark:text-slate-400">Авторасчёт недоступен. Смету может назначить администратор.</p>
       )}
     </div>
   )

@@ -17,6 +17,7 @@ from .models import Quote
 
 
 RECALCULABLE = {Status.DRAFT, Status.NEW, Status.CHECKED, Status.CLARIFICATION, Status.MANUAL_REVIEW}
+MAX_PAYABLE_TOTAL = 9_999_999_999  # Payment.amount stores ten digits before the decimal point.
 
 
 def lock_for_pricing(order):
@@ -55,11 +56,16 @@ def invalidate(order):
 def _parse_decimal(val) -> Decimal:
     try:
         d = Decimal(str(val))
+        if d.is_finite() and abs(d) <= Decimal('9999999999.99'):
+            return d.quantize(Decimal('0.01'))
     except (InvalidOperation, TypeError, ValueError):
-        raise DomainError('Некорректное числовое значение корректировки.', 'validation', 400)
-    if not d.is_finite():
-        raise DomainError('Некорректное числовое значение корректировки.', 'validation', 400)
-    return d.quantize(Decimal('0.01'))
+        pass
+    raise DomainError('Некорректное числовое значение корректировки.', 'validation', 400)
+
+
+def _check_payable_total(total):
+    if total > MAX_PAYABLE_TOTAL:
+        raise QuoteError('Стоимость заказа превышает допустимую сумму оплаты.', 'price_limit')
 
 
 def _extract_geometry(mv):
@@ -133,6 +139,7 @@ def calculate(
     )
     if r.base_total + adj_dec < 0:
         raise DomainError('Итоговая стоимость заказа не может быть отрицательной.', 'validation', 400)
+    _check_payable_total(r.total)
 
     Quote.objects.filter(order=order, is_current=True).update(is_current=False)
     return Quote.objects.create(
@@ -156,11 +163,13 @@ def calculate(
 def create_manual_quote(order, model_version, *, amount, print_hours, estimated_days):
     """Сохранить полную цену и оценку срока для конкретной версии модели."""
     lock_for_pricing(order)
+    total = math.ceil(amount)
+    _check_payable_total(total)
     invalidate(order)
     return Quote.objects.create(
         order=order, model_version_num=model_version.version,
         cost_material=0, cost_machine=0, base_total=amount,
-        total=math.ceil(amount), print_hours=print_hours,
+        total=total, print_hours=print_hours,
         mass_g=0, estimated_days=estimated_days, is_manual=True,
     )
 
@@ -177,13 +186,15 @@ def apply_adjustment(order, adjustment):
     adjusted = base + adj_dec
     if adjusted < 0:
         raise DomainError('Итоговая стоимость заказа не может быть отрицательной.', 'validation', 400)
-    Quote.objects.filter(order=order, is_current=True).update(is_current=False)
+    total = math.ceil(adjusted)
+    _check_payable_total(total)
+    invalidate(order)
     return Quote.objects.create(
         order=order, tariff_version=q.tariff_version,
         model_version_num=q.model_version_num, tariff_details=q.tariff_details,
         cost_material=q.cost_material, cost_machine=q.cost_machine,
         cost_post=q.cost_post, cost_delivery=q.cost_delivery,
-        adjustment=adj_dec, base_total=base, total=math.ceil(adjusted),
+        adjustment=adj_dec, base_total=base, total=total,
         print_hours=q.print_hours, mass_g=q.mass_g,
         estimated_days=q.estimated_days, is_manual=q.is_manual, is_current=True,
     )
