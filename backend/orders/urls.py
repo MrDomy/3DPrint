@@ -16,6 +16,7 @@ urlpatterns = [
     path('orders/<uuid:pk>/decision', views.OrderDecision.as_view(), name='order-decision'),
     path('orders/<uuid:pk>/status', views.OrderStatus.as_view(), name='order-status'),
     path('orders/<uuid:pk>/priority', views.OrderPriority.as_view(), name='order-priority'),
+    path('orders/<uuid:pk>/manual-quote', views.OrderManualQuote.as_view(), name='order-manual-quote'),
     path('orders/<uuid:pk>/adjustment', views.OrderAdjustment.as_view(), name='order-adjustment'),
     path('orders/<uuid:pk>/messages', views.OrderMessages.as_view(), name='order-messages'),
     path('orders/<uuid:pk>/recommendation', views.OrderRecommendation.as_view(), name='order-recommendation'),

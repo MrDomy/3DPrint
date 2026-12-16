@@ -19,6 +19,9 @@ from validation.contracts import ValidationContext
 from validation.services import (
     MAX_3MF_UNCOMPRESSED_SIZE,
     MAX_FILE_SIZE,
+    MAX_THICKNESS_SAMPLES,
+    THICKNESS_RAY_BATCH_SIZE,
+    _count_bodies,
     _minimum_sampled_thickness,
     _validate_3mf_archive,
     analyze_mesh_bytes,
@@ -234,6 +237,31 @@ f 2/2 3/3 4/4
         )):
             self.assertAlmostEqual(_minimum_sampled_thickness(mesh), 10)
 
+    def test_thickness_uses_minimum_across_batches_including_last_partial_batch(self):
+        # 36 faces: two full batches, then four faces of the thin box.
+        boxes = [box_mesh((10, 10, width)) for width in (4, 8, 0.6)]
+        for i, box in enumerate(boxes):
+            box.apply_translation((20 * i, 0, 0))
+        mesh = trimesh.util.concatenate(boxes)
+        # Only the last four rays can find the 0.6 mm wall.
+        thin_faces = (np.arange(len(mesh.faces)) >= 24) & (np.abs(mesh.face_normals[:, 2]) > 0.9)
+        mesh.faces = mesh.faces[np.argsort(thin_faces, kind="stable")]
+        with patch.object(mesh.ray, "intersects_id", wraps=mesh.ray.intersects_id) as cast:
+            self.assertAlmostEqual(_minimum_sampled_thickness(mesh), 0.6)
+        self.assertEqual([len(call.args[0]) for call in cast.call_args_list], [16, 16, 4])
+
+    def test_thickness_bounds_ray_batches_without_reducing_sample_count(self):
+        mesh = trimesh.creation.icosphere(subdivisions=4)
+        empty = np.empty(0, dtype=np.int64)
+        with patch.object(mesh.ray, "intersects_id", return_value=(
+            empty, empty, np.empty((0, 3)),
+        )) as cast:
+            self.assertIsNone(_minimum_sampled_thickness(mesh))
+        batches = [call.args[0] for call in cast.call_args_list]
+        self.assertLessEqual(max(map(len, batches)), THICKNESS_RAY_BATCH_SIZE)
+        expected = np.linspace(0, len(mesh.faces) - 1, MAX_THICKNESS_SAMPLES, dtype=np.int64)
+        np.testing.assert_array_equal(np.concatenate(batches), mesh.triangles_center[expected])
+
     def test_overhang_warning_sets_support_result(self):
         mesh = box_mesh()
         mesh.apply_transform(
@@ -247,6 +275,16 @@ f 2/2 3/3 4/4
         self.assertIn("W-03", {finding.code for finding in result.findings})
         self.assertTrue(result.needs_support)
         self.assertEqual(result.support_factor, 1.0)
+
+    def test_body_count_matches_face_connectivity_even_for_fragmented_meshes(self):
+        rng = np.random.default_rng(32)
+        mesh = trimesh.creation.icosphere(subdivisions=2)
+        shuffled = rng.permutation(len(mesh.faces))
+        for size in (1, 75, 230, len(mesh.faces)):
+            with self.subTest(faces=size):
+                part = mesh.copy()
+                part.update_faces(shuffled[:size])
+                self.assertEqual(_count_bodies(part), len(part.split(only_watertight=False)))
 
     def test_disconnected_bodies_warn_unless_assembly_selected(self):
         first = box_mesh()

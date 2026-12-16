@@ -28,6 +28,7 @@ export default function ActionsPanel({ order, role, busy, onAct }: Props) {
   const [amount, setAmount] = useState('')
   const [adjReason, setAdjReason] = useState('')
   const [adjError, setAdjError] = useState('')
+  const canSetManualQuote = role === 'ADMIN' && order.status === 'MANUAL_REVIEW' && !!order.model && !order.quote
 
   useEffect(() => {
     setPending(null)
@@ -120,6 +121,32 @@ export default function ActionsPanel({ order, role, busy, onAct }: Props) {
           </div>
           <p className="text-xs text-slate-500">Отрицательное число — скидка. Корректировка возможна до отправки на оплату.</p>
           <button className="btn-secondary" disabled={busy}>Применить корректировку</button>
+        </form>
+      )}
+      {canSetManualQuote && (
+        <form key={order.model?.version} className="space-y-2 border-t border-slate-200 pt-3 dark:border-slate-700"
+          onSubmit={async e => {
+            e.preventDefault()
+            const fields = new FormData(e.currentTarget)
+            await onAct('manual-quote', { ...Object.fromEntries(fields), model_version: order.model?.version })
+          }}>
+          <div className="text-sm font-medium">Назначить смету вручную</div>
+          <p className="text-xs text-slate-500">Укажите полную цену с доставкой и оценку времени печати для подбора принтера.</p>
+          <div className="grid gap-2 sm:grid-cols-3">
+            <Field label="Полная цена, ₽">
+              <input className="input" name="amount" type="number" required min="0" max="9999999999.99" step="0.01" />
+            </Field>
+            <Field label="Время печати, ч">
+              <input className="input" name="print_hours" type="number" required min="0.01" max="999999.99" step="0.01" />
+            </Field>
+            <Field label="Срок заказа, дн.">
+              <input className="input" name="estimated_days" type="number" required min="1" max="36500" />
+            </Field>
+          </div>
+          <Field label="Причина">
+            <textarea className="input" name="reason" required maxLength={2000} rows={2} />
+          </Field>
+          <button className="btn-secondary" disabled={busy}>Сохранить смету</button>
         </form>
       )}
     </div>

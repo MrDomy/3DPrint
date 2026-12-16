@@ -25,6 +25,7 @@ class Quote(BaseModel):
     print_hours = models.DecimalField(max_digits=14, decimal_places=6)
     mass_g = models.DecimalField(max_digits=16, decimal_places=6)
     estimated_days = models.PositiveIntegerField()
+    is_manual = models.BooleanField(default=False)
     is_current = models.BooleanField(default=True)
 
     class Meta:

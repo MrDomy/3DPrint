@@ -24,6 +24,7 @@ export const EVENT_LABELS: Record<string, string> = {
   MESSAGE: 'Сообщение в переписке',
   ASSIGNED: 'Назначение принтера',
   PRICE_ADJUSTED: 'Корректировка стоимости',
+  MANUAL_QUOTE_SET: 'Смета назначена вручную',
   PRIORITY_CHANGED: 'Изменение приоритета',
   REPEATED: 'Повтор заказа',
 }

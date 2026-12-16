@@ -295,6 +295,19 @@ class OrderPriority(APIView):
         return Response(ser.detail(o, request.user))
 
 
+class OrderManualQuote(APIView):
+    permission_classes = [IsAdminRole]
+    serializer_class = ser.ManualQuoteInput
+
+    def post(self, request, pk):
+        order = get_order(request, pk)
+        fields = self.serializer_class(data=request.data)
+        fields.is_valid(raise_exception=True)
+        services.set_manual_quote(order, request.user, **fields.validated_data)
+        order.refresh_from_db()
+        return Response(ser.detail(order, request.user))
+
+
 class OrderAdjustment(APIView):
     permission_classes = [IsAdminRole]
 

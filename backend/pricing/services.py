@@ -153,6 +153,19 @@ def calculate(
 
 
 @transaction.atomic
+def create_manual_quote(order, model_version, *, amount, print_hours, estimated_days):
+    """Сохранить полную цену и оценку срока для конкретной версии модели."""
+    lock_for_pricing(order)
+    invalidate(order)
+    return Quote.objects.create(
+        order=order, model_version_num=model_version.version,
+        cost_material=0, cost_machine=0, base_total=amount,
+        total=math.ceil(amount), print_hours=print_hours,
+        mass_g=0, estimated_days=estimated_days, is_manual=True,
+    )
+
+
+@transaction.atomic
 def apply_adjustment(order, adjustment):
     """Корректировка цены администратором с проверкой неотрицательного итога и блокировкой."""
     adj_dec = _parse_decimal(adjustment)
@@ -172,5 +185,5 @@ def apply_adjustment(order, adjustment):
         cost_post=q.cost_post, cost_delivery=q.cost_delivery,
         adjustment=adj_dec, base_total=base, total=math.ceil(adjusted),
         print_hours=q.print_hours, mass_g=q.mass_g,
-        estimated_days=q.estimated_days, is_current=True,
+        estimated_days=q.estimated_days, is_manual=q.is_manual, is_current=True,
     )

@@ -4,7 +4,10 @@ import { fmtDate, fmtDay, rub } from './ui'
 export function QuoteBlock({ order }: { order: Order }) {
   const q = order.quote
   if (!q) return <p className="text-sm text-slate-500">Расчёт стоимости пока недоступен.</p>
-  const rows: [string, string][] = [
+  const manual = q.manual_amount != null
+  const rows: [string, string][] = q.manual_amount != null ? [
+    ['Назначенная цена с учётом доставки', rub(q.manual_amount)],
+  ] : [
     ['Материал', rub(q.cost_material)], ['Работа оборудования', rub(q.cost_machine)],
   ]
   const tariff = q.tariff_details
@@ -16,9 +19,11 @@ export function QuoteBlock({ order }: { order: Order }) {
   } else if (q.legacy_tariff_cost) {
     rows.push(['Тарифные начисления по архивной смете', rub(q.legacy_tariff_cost)])
   }
-  rows.push(['Постобработка', rub(q.cost_post)])
-  if (tariff?.minimum_surcharge) rows.push(['Доплата до минимальной стоимости', rub(tariff.minimum_surcharge)])
-  rows.push(['Доставка', rub(q.cost_delivery)])
+  if (!manual) {
+    rows.push(['Постобработка', rub(q.cost_post)])
+    if (tariff?.minimum_surcharge) rows.push(['Доплата до минимальной стоимости', rub(tariff.minimum_surcharge)])
+    rows.push(['Доставка', rub(q.cost_delivery)])
+  }
   if (q.adjustment) rows.push(['Корректировка', rub(q.adjustment)])
   if (q.rounding) rows.push(['Округление', rub(q.rounding)])
   const mass = q.mass_g > 0 ? q.mass_g.toLocaleString('ru-RU', { maximumFractionDigits: 6 }) + ' г' : '< 0,01 г'
@@ -32,7 +37,9 @@ export function QuoteBlock({ order }: { order: Order }) {
       <div className="mt-2 flex items-baseline justify-between border-t border-slate-200 pt-2 dark:border-slate-700">
         <span className="font-medium">Итого</span><span className="text-2xl font-bold">{rub(q.total)}</span>
       </div>
-      <div className="mt-1 text-sm text-slate-500">Срок: {q.estimated_days} дн. · масса {mass} · время печати {duration}</div>
+      <div className="mt-1 text-sm text-slate-500">
+        Срок: {q.estimated_days} дн.{!manual && ` · масса ${mass}`} · время печати {duration}
+      </div>
     </div>
   )
 }

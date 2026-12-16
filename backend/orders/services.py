@@ -109,9 +109,9 @@ def _lock_order(order):
     order.refresh_from_db()
 
 
-def _quote_for_current_model(order):
+def _quote_for_current_model(order, model_version=None):
     quote = pricing_services.current_quote(order)
-    mv = adapters.current_model_version(order) if quote else None
+    mv = (model_version or adapters.current_model_version(order)) if quote else None
     if not mv:
         return None
     if quote.model_version_num is not None:
@@ -359,15 +359,17 @@ def process_order(order_id, *, manual=False):
     mv = adapters.current_model_version(order)
     if not mv:
         return None
+    current_quote = _quote_for_current_model(order, mv)
+    manual_quote = current_quote if current_quote and current_quote.is_manual else None
     try:
         with transaction.atomic():
             vr = adapters.validate_order_model(order, mv)
-            quote = None
-            try:
-                quote = pricing_services.calculate(order, mv, needs_support=vr.needs_support)
-            except (pricing_services.QuoteError, DomainError):
-                quote = None
-                pricing_services.invalidate(order)
+            quote = manual_quote
+            if quote is None:
+                try:
+                    quote = pricing_services.calculate(order, mv, needs_support=vr.needs_support)
+                except DomainError:
+                    pricing_services.invalidate(order)
             if order.status == S.NEW:
                 if vr.verdict != 'ERROR' and quote:
                     transition(order, S.CHECKED, role=SYSTEM)
@@ -377,7 +379,8 @@ def process_order(order_id, *, manual=False):
     except Exception as exc:
         logger.exception('Ошибка при автоматической проверке/расчёте заказа %s: %s', order.number, exc)
         order.refresh_from_db()
-        pricing_services.invalidate(order)
+        if manual_quote is None:
+            pricing_services.invalidate(order)
         if order.status == S.NEW:
             transition(order, S.MANUAL_REVIEW, role=SYSTEM, reason='Ошибка автоматической обработки')
         return None
@@ -635,6 +638,34 @@ def assign_printer(order, user, printer_id, reason=''):
     if order.status == S.PAID:
         transition(order, S.DISTRIBUTED, user=user)
     return a
+
+
+@transaction.atomic
+def set_manual_quote(order, user, *, amount, print_hours, estimated_days, model_version, reason):
+    if get_role(user) != ADMIN:
+        raise err('Ручная смета доступна только администратору.', 'forbidden', 403)
+    if not (reason or '').strip():
+        raise err('Укажите причину назначения цены.', 'reason_required')
+    _lock_order(order)
+    if order.status != S.MANUAL_REVIEW:
+        raise err('Ручная смета доступна при ручной проверке заказа.', 'bad_status', 409)
+    mv = adapters.current_model_version(order)
+    if not mv:
+        raise err('Для ручной сметы нужна загруженная модель.', 'no_model', 409)
+    if mv.version != model_version:
+        raise err('Версия модели изменилась. Откройте актуальную карточку заказа.', 'version_conflict', 409)
+    if _quote_for_current_model(order, mv):
+        raise err('Для этой версии модели уже есть смета.', 'quote_exists', 409)
+    quote = pricing_services.create_manual_quote(
+        order, mv, amount=amount, print_hours=print_hours, estimated_days=estimated_days,
+    )
+    payload = {
+        'total': str(quote.total), 'model_version': mv.version,
+        'print_hours': str(quote.print_hours), 'estimated_days': quote.estimated_days,
+    }
+    event(order, 'MANUAL_QUOTE_SET', user, reason=reason, payload=payload)
+    catalog_audit.record(user, quote, 'CREATE', {}, {**payload, 'reason': reason})
+    return quote
 
 
 @transaction.atomic
