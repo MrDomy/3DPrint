@@ -1,6 +1,7 @@
 import type { Order } from '../api/types'
 import { timelineNote, timelineSteps } from '../utils/statusSteps'
 import { statusLabel } from './ui'
+import { Icon } from './Icon'
 
 const DOT: Record<string, string> = {
   done: 'bg-emerald-500 text-white',
@@ -25,7 +26,7 @@ export default function StatusTimeline({ order }: { order: Order }) {
           <li key={s.code} className="flex items-start gap-2" aria-current={s.state === 'current' ? 'step' : undefined}>
             <div className="flex w-24 flex-col items-center gap-1 text-center">
               <span className={`flex h-7 w-7 items-center justify-center rounded-full text-xs font-medium ${DOT[s.state]}`}>
-                {s.state === 'done' ? '✓' : i + 1}
+                {s.state === 'done' ? <Icon name="check" size={15} /> : i + 1}
               </span>
               <span className={`text-xs leading-tight ${LABEL[s.state]}`}>{statusLabel(s.code)}</span>
             </div>

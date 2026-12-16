@@ -9,6 +9,12 @@ import {
   postProcessingBlockReason,
   unwrapList,
 } from './utils/catalogCompat'
+import {
+  cameraClipPlanesForModel,
+  normalizeModelFormat,
+  order3mfModelParts,
+  threeMfComponentPath,
+} from './utils/modelPreview'
 
 describe('ui helpers', () => {
   it('содержит 14 статусов', () => expect(STATUSES).toHaveLength(14))
@@ -88,5 +94,48 @@ describe('catalog compatibility helpers', () => {
     expect(postProcessingBlockReason(cat.pp[0], cat, { techId: 't1', colorId: 'c1', isMultibody3mf: false })).toBeNull()
     expect(postProcessingBlockReason(cat.pp[1], cat, { techId: 't1', colorId: 'c1', isMultibody3mf: false })).toBeTruthy()
     expect(postProcessingBlockReason(cat.pp[1], cat, { techId: 't1', colorId: 'c1', isMultibody3mf: true })).toBeNull()
+  })
+})
+
+describe('model preview helpers', () => {
+  it('sets camera clipping planes relative to small model dimensions', () => {
+    expect(cameraClipPlanesForModel(0.01)).toEqual({ near: 0.00001, far: 1 })
+  })
+
+  it('rejects empty or invalid model dimensions', () => {
+    expect(() => cameraClipPlanesForModel(0)).toThrow(RangeError)
+    expect(() => cameraClipPlanesForModel(Number.NaN)).toThrow(RangeError)
+  })
+
+  it('normalizes supported model formats regardless of case', () => {
+    expect(normalizeModelFormat('obj')).toBe('OBJ')
+    expect(normalizeModelFormat(' 3mf ')).toBe('3MF')
+    expect(normalizeModelFormat('stl')).toBe('STL')
+  })
+
+  it('rejects an unsupported model format instead of treating it as 3MF', () => {
+    expect(() => normalizeModelFormat('other')).toThrow('не поддерживается')
+  })
+
+  it('orders externally referenced 3MF model parts before their parent', () => {
+    const main = '3D/3dmodel.model'
+    const object = '3D/Objects/object_1.model'
+    expect(order3mfModelParts(
+      [main, object],
+      new Map([[main, [object]]]),
+    )).toEqual([object, main])
+  })
+
+  it('reads the namespaced component path used by the production extension', () => {
+    const component = {
+      getAttribute: () => null,
+      getAttributeNS: (namespace: string | null, name: string) => (
+        namespace === 'http://schemas.microsoft.com/3dmanufacturing/production/2015/06'
+        && name === 'path'
+          ? '/3D/Objects/object_1.model'
+          : null
+      ),
+    }
+    expect(threeMfComponentPath(component)).toBe('/3D/Objects/object_1.model')
   })
 })

@@ -25,6 +25,7 @@ MAX_3MF_UNCOMPRESSED_SIZE = 500 * 1024 * 1024
 MAX_3MF_ENTRIES = 2000
 MAX_3MF_RATIO = 100
 MAX_THICKNESS_SAMPLES = 2048
+THICKNESS_RAY_BATCH_SIZE = 16
 GEOMETRY_CHECKS_VERSION = 2
 OVERHANG_THRESHOLD_DEGREES = 45.0
 SUPPORTED_FORMATS = {
@@ -237,6 +238,23 @@ def _scale_3mf_to_mm(mesh: trimesh.Trimesh) -> float | None:
     return float(scale)
 
 
+def _count_bodies(mesh: trimesh.Trimesh) -> int:
+    """Count face components like mesh.split(only_watertight=False) without copying meshes."""
+    # One root per face, including isolated triangles. A full NetworkX graph
+    # and the separate component meshes can take gigabytes on large files.
+    parent = np.arange(len(mesh.faces))
+    left, right = mesh.face_adjacency.T
+    while len(left):
+        # Join higher roots to lower ones, then compress all paths to their roots.
+        np.minimum.at(parent, np.maximum(left, right), np.minimum(left, right))
+        while not np.array_equal(parent, roots := parent[parent]):
+            parent = roots
+        left, right = parent[left], parent[right]
+        separate = left != right
+        left, right = left[separate], right[separate]
+    return int(np.count_nonzero(parent == np.arange(len(parent))))
+
+
 def _minimum_sampled_thickness(mesh: trimesh.Trimesh) -> float | None:
     if not mesh.is_watertight or len(mesh.faces) == 0:
         return None
@@ -248,6 +266,18 @@ def _minimum_sampled_thickness(mesh: trimesh.Trimesh) -> float | None:
         num=sample_count,
         dtype=np.int64,
     )
+    # Trimesh materializes candidate triangles for all rays in a call.
+    # Reduce each batch separately to release those arrays before the next one.
+    minimum = None
+    for start in range(0, sample_count, THICKNESS_RAY_BATCH_SIZE):
+        batch = indices[start:start + THICKNESS_RAY_BATCH_SIZE]
+        value = _minimum_batch_thickness(mesh, batch)
+        if value is not None and (minimum is None or value < minimum):
+            minimum = value
+    return minimum
+
+
+def _minimum_batch_thickness(mesh: trimesh.Trimesh, indices: np.ndarray) -> float | None:
     points = mesh.triangles_center[indices]
     normals = mesh.face_normals[indices]
     faces, rays, hits = mesh.ray.intersects_id(
@@ -624,7 +654,7 @@ def validate_model_file(
             _finding("E-02", "error", "Габариты модели не удалось вычислить.")
         ])
     dimensions_mm = tuple(float(dimension) for dimension in extents)
-    body_count = len(mesh.split(only_watertight=False))
+    body_count = _count_bodies(mesh)
     volume = float(mesh.volume)
     if body_count == 0 or not np.isfinite(volume) or volume <= 0:
         findings.append(
@@ -793,7 +823,7 @@ def analyze_mesh_bytes(file_name: str, data: bytes) -> dict:
 
     extents = np.asarray(mesh.extents, dtype=np.float64)
     bbox = [round(float(x), 2) for x in extents]
-    body_count = max(len(mesh.split(only_watertight=False)), 1)
+    body_count = max(_count_bodies(mesh), 1)
     vol_mm3 = abs(float(mesh.volume)) if len(mesh.faces) > 0 else 0.0
     volume_cm3 = round(vol_mm3 / 1000.0, 4) if np.isfinite(vol_mm3) and vol_mm3 > 0 else 0.0
 

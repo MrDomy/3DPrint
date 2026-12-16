@@ -5,6 +5,11 @@ import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js'
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js'
 import { ThreeMFLoader } from 'three/examples/jsm/loaders/3MFLoader.js'
 import { API_BASE, api } from '../api/client'
+import {
+  cameraClipPlanesForModel,
+  normalizeModelFormat,
+  prepareThreeMfForParsing,
+} from '../utils/modelPreview'
 
 interface Props {
   orderId: string
@@ -151,9 +156,14 @@ export default function ModelViewer({ orderId, version, format, height = 360, co
       const box = new THREE.Box3().setFromObject(obj)
       const size = box.getSize(new THREE.Vector3())
       const center = box.getCenter(new THREE.Vector3())
+      const maxDimension = Math.max(size.x, size.y, size.z)
+      const clipPlanes = cameraClipPlanesForModel(maxDimension)
       obj.position.sub(center)
       scene.add(obj)
-      const r = Math.max(size.x, size.y, size.z) || 1
+      const r = maxDimension
+      camera.near = clipPlanes.near
+      camera.far = clipPlanes.far
+      camera.updateProjectionMatrix()
       camera.position.set(r * 1.6, -r * 1.6, r * 1.2)
       controls.target.set(0, 0, 0)
       controls.update()
@@ -168,15 +178,16 @@ export default function ModelViewer({ orderId, version, format, height = 360, co
       try {
         const buf = await fetchBuffer(orderId, version)
         if (disposed) return
-        if (format === 'STL') {
+        const modelFormat = normalizeModelFormat(format)
+        if (modelFormat === 'STL') {
           const geo = new STLLoader().parse(buf)
           geo.computeVertexNormals()
           place(new THREE.Mesh(geo, material))
-        } else if (format === 'OBJ') {
+        } else if (modelFormat === 'OBJ') {
           const obj = new OBJLoader().parse(new TextDecoder().decode(buf))
           place(obj)
         } else {
-          place(new ThreeMFLoader().parse(buf), true)
+          place(new ThreeMFLoader().parse(prepareThreeMfForParsing(buf)), true)
         }
         syncMeshMaterials(styleRef.current.colorHex, styleRef.current.transparent)
         setLoading(false)

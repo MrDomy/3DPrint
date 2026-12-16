@@ -562,6 +562,64 @@ def test_corrected_model_cannot_use_previous_quote(env_data):
     assert order.status == Status.CHECKED
 
 
+def test_manual_quote_when_automatic_calculation_fails(env_data):
+    client, manager, admin = (env_data[role] for role in ('client', 'manager', 'admin'))
+    order = _draft_with_params(client)
+    flat = b'v 0 0 0\nv 10 0 0\nv 0 10 0\nf 1 2 3\n'
+    os_.attach_model(order, client, 'flat.obj', flat)
+    os_.confirm(order, client)
+    order.refresh_from_db()
+    assert order.status == Status.MANUAL_REVIEW
+    assert pricing_services.current_quote(order) is None
+    url = f'/api/orders/{order.pk}'
+    endpoint = url + '/manual-quote'
+    fields = {
+        'amount': '740.50', 'print_hours': '2.5', 'estimated_days': 3,
+        'model_version': 1, 'reason': 'Индивидуальный расчёт',
+    }
+    for user in (manager, client):
+        assert _api(user).post(endpoint, fields, format='json').status_code == 403
+    api = _api(admin)
+    assert api.post(endpoint, {**fields, 'amount': '-1'}, format='json').status_code == 400
+    assert api.post(endpoint, {**fields, 'reason': ' '}, format='json').status_code == 400
+    assert api.post(endpoint, {**fields, 'model_version': 2}, format='json').status_code == 409
+    result = api.post(endpoint, fields, format='json')
+    assert result.status_code == 200
+    assert result.data['quote']['manual_amount'] == 740.5
+    assert result.data['quote']['total'] == 741
+    assert result.data['quote']['print_hours'] == 2.5
+    assert order.events.get(type='MANUAL_QUOTE_SET').actor == admin
+    assert AuditLog.objects.filter(entity_type='pricing.Quote', action='CREATE', actor=admin).exists()
+    assert api.post(endpoint, fields, format='json').status_code == 409
+
+    os_.process_order(order.pk)
+    assert pricing_services.current_quote(order).is_manual
+    os_.decision(order, manager, 'approve')
+    os_.decision(order, manager, 'approve')
+    assert api.post(endpoint, fields, format='json').status_code == 409
+    os_.pay(order, client)
+    assert order.payments.get().amount == 741
+
+
+def test_manual_quote_is_invalidated_by_new_model(env_data):
+    client = env_data['client']
+    order = _draft_with_params(client)
+    flat = b'v 0 0 0\nv 10 0 0\nv 0 10 0\nf 1 2 3\n'
+    os_.attach_model(order, client, 'flat.obj', flat)
+    os_.confirm(order, client)
+    endpoint = f'/api/orders/{order.pk}/manual-quote'
+    admin = _api(env_data['admin'])
+    fields = {'amount': 500, 'print_hours': 1, 'estimated_days': 2, 'model_version': 1, 'reason': 'Проверено'}
+    assert admin.post(endpoint, fields, format='json').status_code == 200
+    order.refresh_from_db()
+    os_.post_message(order, client, 'Новая версия', 'flat-v2.obj', flat)
+    assert pricing_services.current_quote(order) is None
+    result = admin.post(endpoint, fields, format='json')
+    assert (result.status_code, result.data['code']) == (409, 'version_conflict')
+    assert admin.post(endpoint, {**fields, 'model_version': 2}, format='json').status_code == 200
+    assert pricing_services.current_quote(order).model_version_num == 2
+
+
 def test_fractional_quantity_cannot_change_draft(env_data):
     order = _draft_with_params(env_data['client'])
     api = _api(env_data['client'])

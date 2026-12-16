@@ -1,6 +1,8 @@
 """Сериализация объектов заказа в JSON для REST API (чистые функции без ModelSerializer)."""
 from decimal import Decimal
 
+from rest_framework import serializers
+
 from . import adapters
 from .models import Status
 from .permissions import CLIENT, MANAGER, get_role
@@ -9,6 +11,16 @@ from .services import FINAL, TRANSITIONS, can_pass_guard, quote_state
 
 def _s(x):
     return str(x) if x is not None else None
+
+
+class ManualQuoteInput(serializers.Serializer):
+    amount = serializers.DecimalField(
+        max_digits=12, decimal_places=2, min_value=Decimal('0'), max_value=Decimal('9999999999.99'),
+    )
+    print_hours = serializers.DecimalField(max_digits=8, decimal_places=2, min_value=Decimal('0.01'))
+    estimated_days = serializers.IntegerField(min_value=1, max_value=36500)
+    model_version = serializers.IntegerField(min_value=1)
+    reason = serializers.CharField(max_length=2000)
 
 
 def _display_name(u):
@@ -57,7 +69,10 @@ def quote_dto(q):
     components = [q.cost_material, q.cost_machine, q.cost_post, q.cost_delivery, q.adjustment]
     subtotal = sum(Decimal(str(amount)) for amount in components)
     legacy_tariff_cost = None
-    if q.tariff_details is None:
+    manual_amount = q.base_total if q.is_manual else None
+    if manual_amount is not None:
+        subtotal += manual_amount
+    elif q.tariff_details is None:
         base = q.base_total if q.base_total is not None else Decimal(q.total) - Decimal(str(q.adjustment))
         legacy_tariff_cost = (base + Decimal(str(q.adjustment)) - subtotal).quantize(Decimal('0.01'))
         subtotal += legacy_tariff_cost
@@ -66,6 +81,7 @@ def quote_dto(q):
     return {
         'id': _s(q.id),
         'total': int(q.total),
+        'manual_amount': float(manual_amount) if manual_amount is not None else None,
         'cost_material': float(q.cost_material),
         'cost_machine': float(q.cost_machine),
         'cost_post': float(q.cost_post),

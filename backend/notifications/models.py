@@ -11,6 +11,13 @@ class Notification(BaseModel):
         EMAIL = 'EMAIL', 'Email'
         INAPP = 'INAPP', 'В приложении'
 
+    class DeliveryStatus(models.TextChoices):
+        PENDING = 'PENDING', 'Ожидает отправки'
+        SENDING = 'SENDING', 'Отправляется'
+        RETRY = 'RETRY', 'Ожидает повторной отправки'
+        DELIVERED = 'DELIVERED', 'Доставлено'
+        FAILED = 'FAILED', 'Не доставлено'
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='notifications',
     )
@@ -19,7 +26,11 @@ class Notification(BaseModel):
     )
     channel = models.CharField(max_length=8, choices=Channel.choices)
     text = models.TextField()
-    delivery_status = models.CharField(max_length=16, default='PENDING')
+    delivery_status = models.CharField(
+        max_length=16,
+        choices=DeliveryStatus.choices,
+        default=DeliveryStatus.PENDING,
+    )
     attempts = models.PositiveSmallIntegerField(default=0)
     next_attempt_at = models.DateTimeField(null=True, blank=True)
     is_read = models.BooleanField(default=False)

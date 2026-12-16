@@ -16,6 +16,7 @@ export interface ColorRef extends Ref { hex?: string; is_transparent?: boolean }
 export interface Issue { code: string; message: string }
 export interface Validation { verdict: 'OK' | 'WARNING' | 'ERROR'; issues: Issue[]; needs_support: boolean }
 export interface Quote {
+  manual_amount?: number | null
   tariff_details: { setup: number; quality_factor: number; quality_cost: number; minimum_surcharge: number } | null
   legacy_tariff_cost: number | null; rounding: number
   total: number; cost_material: number; cost_machine: number; cost_post: number; cost_delivery: number

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { api, errMsg, notifyNotificationsChanged } from '../../api/client'
 import type { Order, Recommendation, RecommendedPrinter } from '../../api/types'
 import { ErrorBox, InfoBox, Spinner, fmtDate } from '../ui'
+import { Icon } from '../Icon'
 import {
   candidateIds, defaultPrinter, exclusionText, fmtHours, needsReason, specializationLabel,
 } from './managerUtils'
@@ -88,7 +89,9 @@ export default function AssignmentPanel({ order, onAssigned }: Props) {
 
       {rec && (rec.top.length > 0 || rec.others.length > 0) && (
         <form onSubmit={submit} className="space-y-3">
-          <div className="text-sm font-medium" title={SCORE_HINT}>Рекомендации системы (лучшие по Score) ⓘ</div>
+          <div className="flex items-center gap-1.5 text-sm font-medium" title={SCORE_HINT}>
+            Рекомендации системы (лучшие по Score) <Icon name="info" size={15} />
+          </div>
           <div className="space-y-2">
             {rec.top.map((p, i) => (
               <label key={p.printer_id}
