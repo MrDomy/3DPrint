@@ -14,6 +14,8 @@ def test_search_filter_and_empty_result():
         async with app.run_test(size=(80, 24)) as pilot:
             await pilot.pause()
             table = app.screen.query_one(DataTable)
+            # Некоторые шрифты Windows заменяют значок возврата каретки знаком вопроса.
+            assert str(app.screen.query_one("#open", Button).label) == "Открыть (Enter)"
             assert table.row_count == 7
             app.screen.query_one(Select).value = "PRINTING"
             await pilot.pause()

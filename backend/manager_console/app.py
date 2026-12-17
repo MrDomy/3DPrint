@@ -6,6 +6,7 @@ from textual import on
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen, Screen
+from textual.theme import Theme
 from textual.widgets import Button, DataTable, Footer, Input, Label, Select, Static
 
 from .api import ApiError, SessionExpired
@@ -14,13 +15,32 @@ from .demo import DemoOrders, STATUSES
 FINAL = {"CANCELLED", "REJECTED", "COMPLETED"}
 PRIORITY = ["Обычный", "Высокий"]
 
+# Светлая палитра из frontend/src/index.css для Textual и текста Rich.
+MUTED = "#786c66"
+ACCENT_DARK = "#9f4d3e"
+PRINT_THEME = Theme(
+    name="3dprint-light",
+    dark=False,
+    background="#fff8f2",
+    foreground="#332b28",
+    surface="#fffcf8",
+    panel="#f8e9e3",
+    primary="#b8614e",
+    accent=ACCENT_DARK,
+    variables={
+        "print-muted": MUTED,
+        "print-border": "#e7b5a7",
+        "print-on-accent": "#fffaf7",
+    },
+)
+
 
 def money(total):
-    return "—" if total is None else f"{total:,} ₽".replace(",", " ")
+    return "-" if total is None else f"{total:,} руб.".replace(",", " ")
 
 
 def field(order, key, subkey="name"):
-    return (order.get(key) or {}).get(subkey) or "—"
+    return (order.get(key) or {}).get(subkey) or "-"
 
 
 def heading(title, account):
@@ -98,7 +118,7 @@ class Queue(ManagerScreen):
         yield Static("", id="summary", classes="muted", markup=False)
         yield DataTable(id="orders", cursor_type="row", zebra_stripes=True)
         with Horizontal(classes="actions"):
-            yield Button("Открыть  ↵", id="open", variant="primary")
+            yield Button("Открыть (Enter)", id="open", variant="primary")
             yield Static("", id="pages")
             yield Button("Назад", id="prev")
             yield Button("Далее", id="next")
@@ -143,7 +163,7 @@ class Queue(ManagerScreen):
     async def action_refresh(self):
         table = self.query_one(DataTable)
         summary = self.query_one("#summary", Static)
-        summary.update("Загружаем заказы…")
+        summary.update("Загружаем заказы...")
         for button in self.query(Button):
             button.disabled = button.id != "find"
         table.clear()
@@ -162,8 +182,8 @@ class Queue(ManagerScreen):
                 cursor = i
             table.add_row(
                 Text(row["number"], style="bold"),
-                Text(row["status_label"], style="#56e5ce" if row["status"] == "READY" else ""),
-                Text(PRIORITY[urgent], style="bold #ffbd7a" if urgent else ""),
+                Text(row["status_label"], style=ACCENT_DARK if row["status"] == "READY" else ""),
+                Text(PRIORITY[urgent], style=f"bold {ACCENT_DARK}" if urgent else ""),
                 Text(row["client"]["full_name"], overflow="ellipsis", no_wrap=True),
                 Text(field(row, "material")), Text(money(row["total"]), justify="right"), key=row["id"],
             )
@@ -231,14 +251,14 @@ def order_description(order):
         ("Принтер", field(order, "assignment", "printer")),
         ("Получение", field(order, "delivery_method")),
         ("Сумма", money(order["total"])),
-        ("Комментарий", order.get("comment") or "—"),
+        ("Комментарий", order.get("comment") or "-"),
     ]
     body = Text()
     for label, value in lines:
-        body.append(f"{label:<14}", style="#98afc9").append(str(value) + "\n")
-    body.append("\nПоследние события\n", style="bold #63e6cf")
+        body.append(f"{label:<14}", style=MUTED).append(str(value) + "\n")
+    body.append("\nПоследние события\n", style=f"bold {ACCENT_DARK}")
     if not order["events"]:
-        body.append("Изменений пока нет.", style="#98afc9")
+        body.append("Изменений пока нет.", style=MUTED)
     for event in reversed(order["events"][-5:]):
         target = event.get("to_status")
         action = STATUSES.get(target) or {
@@ -246,7 +266,7 @@ def order_description(order):
             "MESSAGE": "Сообщение", "ASSIGNED": "Назначение принтера",
             "MANUAL_QUOTE_SET": "Расчёт вручную", "REPEATED": "Повтор заказа",
         }.get(event["type"], event["type"])
-        body.append(event["created_at"][:16].replace("T", " ") + "  ", style="#98afc9")
+        body.append(event["created_at"][:16].replace("T", " ") + "  ", style=MUTED)
         body.append(f"{action}  /  {event['actor']}\n")
         if event.get("reason"):
             body.append(f"  {event['reason']}\n")
@@ -350,6 +370,8 @@ class ManagerConsole(App):
 
     def __init__(self, api):
         super().__init__()
+        self.register_theme(PRINT_THEME)
+        self.theme = PRINT_THEME.name
         self.api = api
         self.account = "ДЕМО" if isinstance(api, DemoOrders) else ""
 

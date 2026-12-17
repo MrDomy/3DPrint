@@ -1,20 +1,20 @@
 Screen {
-    background: #0d1727;
-    color: #eaf2ff;
+    background: $background;
+    color: $foreground;
 }
 Login, Confirm {
     align: center middle;
 }
 Confirm {
-    background: #040b16 72%;
+    background: $foreground 55%;
 }
 #login, #confirm {
     width: 62;
     max-width: 96%;
     height: auto;
     padding: 1 2;
-    border: ascii #57dac7;
-    background: #14253b;
+    border: ascii $primary;
+    background: $surface;
 }
 #login Input, #login Button, #confirm Input {
     width: 100%;
@@ -22,7 +22,7 @@ Confirm {
 }
 .bar {
     height: 3;
-    background: #192b44;
+    background: $panel;
     align-vertical: middle;
 }
 .brand {
@@ -30,8 +30,8 @@ Confirm {
     height: 3;
     content-align: center middle;
     text-style: bold;
-    color: #0d1727;
-    background: #63e6cf;
+    color: $print-on-accent;
+    background: $accent;
 }
 .title {
     width: 1fr;
@@ -44,7 +44,8 @@ Confirm {
     max-width: 40%;
     height: 3;
     content-align: right middle;
-    color: #63e6cf;
+    color: $accent;
+    text-style: bold;
     padding-right: 2;
 }
 .toolbar, .actions {
@@ -62,26 +63,47 @@ Confirm {
 }
 Button {
     min-width: 10;
-    background: #263c57;
+    background: $panel;
+    color: $foreground;
     /* Use background color and padding for buttons in legacy terminals. */
     border-top: blank;
     border-bottom: blank;
 }
 Button.-primary {
-    color: #081726;
-    background: #63e6cf;
+    color: $print-on-accent;
+    background: $primary;
     text-style: bold;
 }
-Button:focus {
-    background: #b1f8ec;
-    color: #081726;
+Button:hover, Button:focus {
+    background: $accent;
+    color: $print-on-accent;
+    text-style: bold underline;
+}
+Button:disabled {
+    background: $panel;
+    color: $print-muted;
+    text-style: none;
+    text-opacity: 100%;
 }
 Input, SelectCurrent {
-    background: #172940;
-    border: ascii #526987;
+    color: $foreground;
+    background: $surface;
+    border: ascii $print-border;
+}
+Input > .input--placeholder, SelectCurrent Static#label {
+    color: $print-muted;
+}
+SelectCurrent.-has-value Static#label {
+    color: $foreground;
 }
 Input:focus, Select:focus > SelectCurrent, Select > SelectOverlay {
-    border: ascii #63e6cf;
+    border: ascii $accent;
+    background: $surface;
+    background-tint: transparent;
+}
+SelectOverlay > .option-list--option-highlighted {
+    background: $accent;
+    color: $print-on-accent;
 }
 Select {
     width: 29;
@@ -94,19 +116,19 @@ Select {
 }
 #pages {
     content-align: center middle;
-    color: #a9bdd6;
+    color: $print-muted;
     height: 3;
 }
 .section {
     text-style: bold;
-    color: #63e6cf;
+    color: $accent;
     margin-bottom: 1;
 }
 #state {
     margin: 1 2;
 }
 .muted {
-    color: #a9bdd6;
+    color: $print-muted;
 }
 #summary {
     margin: 0 2 1 2;
@@ -114,25 +136,30 @@ Select {
 VerticalScroll, DataTable {
     margin: 0 2;
     height: 1fr;
-    background: #0d1727;
+    background: $background;
 }
 DataTable > .datatable--header {
-    background: #22354f;
-    color: #cbdaf1;
+    background: $panel;
+    color: $foreground;
     text-style: bold;
 }
 DataTable > .datatable--even-row {
-    background: #142238;
+    background: $surface;
+}
+DataTable > .datatable--cursor {
+    background: $print-border;
+    color: $foreground;
 }
 DataTable:focus > .datatable--cursor {
-    background: #145f6b;
-    color: #ffffff;
+    background: $accent;
+    color: $print-on-accent;
     text-style: bold;
 }
-Footer {
-    background: #192b44;
+Footer, FooterKey, FooterKey > .footer-key--description {
+    background: $panel;
+    color: $foreground;
 }
 FooterKey > .footer-key--key {
-    background: #192b44;
-    color: #63e6cf;
+    background: $panel;
+    color: $accent;
 }
