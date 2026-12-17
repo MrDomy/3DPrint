@@ -13,7 +13,7 @@ Confirm {
     max-width: 96%;
     height: auto;
     padding: 1 2;
-    border: round #57dac7;
+    border: ascii #57dac7;
     background: #14253b;
 }
 #login Input, #login Button, #confirm Input {
@@ -63,6 +63,9 @@ Confirm {
 Button {
     min-width: 10;
     background: #263c57;
+    /* Use background color and padding for buttons in legacy terminals. */
+    border-top: blank;
+    border-bottom: blank;
 }
 Button.-primary {
     color: #081726;
@@ -75,10 +78,10 @@ Button:focus {
 }
 Input, SelectCurrent {
     background: #172940;
-    border: tall #263c57;
+    border: ascii #526987;
 }
-Input:focus, Select:focus > SelectCurrent {
-    border: tall #63e6cf;
+Input:focus, Select:focus > SelectCurrent, Select > SelectOverlay {
+    border: ascii #63e6cf;
 }
 Select {
     width: 29;
