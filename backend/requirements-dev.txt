@@ -1,4 +1,5 @@
 -r requirements.txt
+-r manager_console/requirements.txt
 pytest
 pytest-django
 flake8
