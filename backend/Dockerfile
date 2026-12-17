@@ -20,6 +20,7 @@ ARG INSTALL_DEV=false
 ARG PIP_INDEX_URL=https://pypi.org/simple
 
 COPY requirements.txt requirements-dev.txt ./
+COPY manager_console/requirements.txt ./manager_console/
 
 RUN --mount=type=cache,target=/root/.cache/pip \
     if [ "$INSTALL_DEV" = "true" ]; then \
