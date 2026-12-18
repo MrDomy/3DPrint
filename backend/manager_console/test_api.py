@@ -2,14 +2,20 @@
 import asyncio
 
 import pytest
+from django.core.management import call_command
 from textual.widgets import DataTable, Input
 
+from catalog.models import Color, Material, Technology
 from messaging.models import Message
+from models_app.models import ModelVersion, PrintModel
 from orders.models import Order, Status
+from orders import services
 from users.models import User
 
 from .api import ApiError, OrdersAPI, SessionExpired
 from .app import Detail, ManagerConsole, Queue
+from .presentation import load_text, messages_text, order_description
+from .preview import load_surface, project
 
 
 @pytest.fixture
@@ -45,6 +51,48 @@ def test_queue_and_production(service):
         api.detail(uid)
 
 
+def test_admin_distributes_paid_metal_order(service):
+    api, order = service
+    call_command("loaddata", "initial_catalog", verbosity=0)
+    User.objects.create_superuser("admin@example.com", "test-pass")
+    order.status = Status.MANUAL_REVIEW
+    order.technology = Technology.objects.get(code="DMLS")
+    order.material = Material.objects.get(name="Нержавеющая сталь 316L")
+    order.color = Color.objects.get(name="металлик")
+    order.save()
+    model = PrintModel.objects.create(owner=order.client, original_name="cube.stl", format="stl", size=684)
+    ModelVersion.objects.create(
+        order=order, print_model=model, version=1, file_name="cube.stl", format="stl",
+        size_bytes=684, bbox_x=20, bbox_y=20, bbox_z=20,
+    )
+    api.login("admin@example.com", "test-pass")
+    assert api.role == "ADMIN"
+    values = {"amount": "9628", "print_hours": "2", "estimated_days": 1,
+              "model_version": 1, "reason": "Расчёт технолога"}
+    assert api.price(order.pk, values)["total"] == 9628
+    adjusted = api.price(order.pk, {"adjustment": "-100", "reason": "Скидка"})
+    assert adjusted["total"] == 9528
+    assert "Скидка" in order_description(adjusted).plain
+    assert api.transition(order.pk, "CHECKED", "")["status"] == "CHECKED"
+    assert api.transition(order.pk, "AWAITING_PAYMENT", "")["status"] == "AWAITING_PAYMENT"
+    services.pay(order, order.client)
+    assert [t["to"] for t in api.detail(order.pk)["available_transitions"]] == ["CANCELLED"]
+    printers = api.recommendation(order.pk)["top"]
+    assert [p["printer"] for p in printers] == ["DMLS-01"]
+    assigned = api.assign(order.pk, printers[0]["printer_id"], "")
+    assert assigned["status"] == "DISTRIBUTED"
+    assert assigned["assignment"]["printer"] == "DMLS-01"
+    choices = api.choices()
+    assert any(m["id"] == str(order.material_id) for m in choices["material"])
+    workshop = next(w for w in choices["workshop"] if w["name"] == assigned["assignment"]["workshop"])
+    filters = {"material": str(order.material_id), "workshop": workshop["id"], "ordering": "-workshop"}
+    assert api.orders("", "DISTRIBUTED", 1, filters)["count"] == 1
+    assert "DMLS-01" in load_text(api.load()).plain
+    assert len(assigned["events"]) > 5
+    assert "Расчёт технолога" in order_description(assigned).plain
+    assert api.transition(order.pk, "PRINTING", "")["status"] == "PRINTING"
+
+
 def test_clarification_reaches_client(service):
     api, order = service
     order.status = Status.MANUAL_REVIEW
@@ -57,6 +105,30 @@ def test_clarification_reaches_client(service):
     assert changed["status"] == "CLARIFICATION"
     assert Message.objects.get(order=order).text == question
     assert changed["events"][-1]["reason"] == question
+    services.post_message(order, order.client, "Диаметр 12 мм")
+    assert "Диаметр 12 мм" in messages_text(api.messages(order.pk)).plain
+    assert api.send(order.pk, "Принято")["text"] == "Принято"
+
+
+def test_chat_model_upload_and_preview(service, tmp_path, settings):
+    import trimesh
+
+    settings.STORAGES = {**settings.STORAGES, "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage", "OPTIONS": {"location": tmp_path},
+    }}
+    api, order = service
+    order.status = Status.MANUAL_REVIEW
+    order.save()
+    api.login("manager@example.com", "test-pass")
+    path = tmp_path / "деталь.stl"
+    path.write_bytes(trimesh.creation.box(extents=(12, 25, 8)).export(file_type="stl"))
+    message = api.send(order.pk, "Новая модель", str(path))
+    assert message["model_version"] == 1
+    assert api.messages(order.pk)[0]["text"] == "Новая модель"
+    assert api.detail(order.pk)["model"]["file_name"] == path.name
+    surface = load_surface(api.model(order.pk, 1), "STL")
+    frame = project(surface, 60, 20, 0, 0, 1)
+    assert frame.strip() and frame != project(surface, 60, 20, 1, 0, 1)
 
 
 def test_roles_and_wrong_password(service):

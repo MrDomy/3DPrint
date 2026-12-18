@@ -2,13 +2,13 @@ Screen {
     background: $background;
     color: $foreground;
 }
-Login, Confirm {
+Login, Confirm, PrinterPicker, Filters, Price {
     align: center middle;
 }
-Confirm {
+Confirm, PrinterPicker, Filters, Price {
     background: $foreground 55%;
 }
-#login, #confirm {
+#login, #confirm, #printer-picker, .dialog {
     width: 62;
     max-width: 96%;
     height: auto;
@@ -16,7 +16,7 @@ Confirm {
     border: ascii $primary;
     background: $surface;
 }
-#login Input, #login Button, #confirm Input {
+#login Input, #login Button, #confirm Input, #printer-reason {
     width: 100%;
     margin-top: 1;
 }
@@ -58,7 +58,7 @@ Confirm {
 .toolbar > *, .actions > * {
     margin-right: 1;
 }
-#confirm .actions {
+#confirm .actions, #printer-picker .actions, .dialog .actions {
     margin: 1 0 0 0;
 }
 Button {
@@ -108,6 +108,63 @@ SelectOverlay > .option-list--option-highlighted {
 Select {
     width: 29;
 }
+#printer-picker, .dialog {
+    width: 74;
+    max-height: 100%;
+}
+.dialog {
+    height: 24;
+}
+.dialog .section {
+    margin-bottom: 0;
+}
+.fields {
+    margin: 0;
+    background: $surface;
+}
+.field, #detail-tools {
+    height: 3;
+}
+.field Static {
+    width: 17;
+    height: 3;
+    content-align: left middle;
+}
+.field Select, .field Input, #message {
+    width: 1fr;
+}
+#attachment {
+    margin: 0 2;
+}
+#detail-tools {
+    margin: 0 2 1 2;
+    align-vertical: middle;
+}
+#detail-tools Button {
+    margin-left: 1;
+}
+#surface {
+    height: 1fr;
+    width: 100%;
+    overflow: hidden;
+}
+#printer-picker .section {
+    margin-bottom: 0;
+}
+#printer-picker #printer-reason {
+    margin-top: 0;
+}
+#excluded.compact {
+    height: 3;
+}
+#printer {
+    width: 100%;
+    margin-bottom: 1;
+}
+#excluded {
+    height: 8;
+    margin: 0;
+}
 #target {
     width: 1fr;
 }
@@ -125,13 +182,18 @@ Select {
     margin-bottom: 1;
 }
 #state {
-    margin: 1 2;
+    width: 1fr;
+    height: 3;
+    content-align: left middle;
+    color: $accent;
+    text-style: bold;
 }
 .muted {
     color: $print-muted;
 }
 #summary {
     margin: 0 2 1 2;
+    max-height: 2;
 }
 VerticalScroll, DataTable {
     margin: 0 2;
